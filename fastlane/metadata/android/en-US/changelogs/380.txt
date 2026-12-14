@@ -1,6 +1,0 @@
-RNA. TV 3.8 (versionCode 380)
-
-• Redesigned TV-first RNA Studio, RNA AI app, and dedicated 2-tab Mobile Companion UI (Home + Settings).
-• Added PSP Go-inspired no-screen controller layout with PPSSPP switch prompt, PSP/XBOX quick toggle, smooth multi-touch joysticks, and customizable sensitivity.
-• Replaced legacy EdVanced branding with compact AI Provider · Model badges and clean obsidian styling across Audio Player and AI Settings.
-• Fixed built-in MKV embedded subtitle discovery and rendering (UTF-8/SRT, ASS/SSA, VTT, compressed Matroska tracks).

@@ -1,6 +1,0 @@
-RNA. TV 3.8.6 (versionCode 386)
-
-• Added optional built-in RNA ADB TV app (in All Apps) with guided Wireless/USB Debugging setup, Apps Manager, Shell + dedicated ADB AI, system settings (default Home, animations, DPI), and ADB Remote/Keyboard input options.
-• Added Edit APK (custom app name, logo, package name, version + signed APK builder) in both RNA ADB and File Explorer → Apps.
-• Added compact ADB Settings button on Mobile Companion Home opening the full Mobile ADB Control Center (Auto / RNA TV Bridge / Direct Phone ADB, TV screenshots, Send File, Install APK, ADB Remote, TV Apps, Shell + ADB AI, and System controls).
-• Added smooth hover and focus key animations to the RNA TV Keyboard.

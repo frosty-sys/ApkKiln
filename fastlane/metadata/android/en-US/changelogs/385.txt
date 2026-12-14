@@ -1,7 +1,0 @@
-RNA. TV 3.8.5 (versionCode 385)
-
-• Restored fast early Google Speech-to-Text pre-warming at AI and launcher startup so voice listening begins immediately.
-• Fixed MKV embedded subtitles with faster low-I/O EBML scanning, progressive cue streaming, laced block support, and race-condition fixes.
-• Replaced "Open with" in the built-in video player with a "Hide" button to dismiss controls immediately without waiting 10 seconds.
-• Added a clean white-background Play Store icon for all non-rectangle app icon shapes.
-• Updated GitHub release workflow with automatic missing APK/source-code attachment and Gradle caching.

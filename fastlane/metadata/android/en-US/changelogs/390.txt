@@ -1,8 +1,0 @@
-RNA. TV 3.9 (versionCode 390)
-
-- Mobile Tools redesigned: opens directly into a 4-tab workspace without requiring ADB (ADB optional on Tab 4); native file send, APK install, fixed screenshots, and full-length MediaProjection screen recording.
-- Parental Controls & Kids Mode (off by default): Parent PIN, child profile assignment, hidden/locked apps, per-app daily time limits, bedtime schedule, Control Panel/Settings lock, and optional profile lock with or without PIN.
-- Full Backup & Restore (.data): Export and restore your full RNA. TV setup in one verified archive.
-- Screen Time & Custom Display: Daily/weekly usage dashboard plus custom resolution and 160-320 DPI scaling.
-- Optional Home Widgets (Clock, Weather, Network, Storage) and Now Playing mini-player (both off by default).
-- Browser Private Mode & History Manager, Scheduled Automation Triggers, Ambient/Home Photo Slideshow Manager, and RAM optimizations.

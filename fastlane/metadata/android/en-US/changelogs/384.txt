@@ -1,6 +1,0 @@
-RNA. TV 3.8.4 (versionCode 384)
-
-• Added Android 6.0 (API 23) compatibility, auto-kill unused background apps, one-tap TV RAM cleaner, full all-app disk caching, and Ultra Mode visual parity.
-• Added built-in interactive Help app (disableable in Control Panel or by long-press) and Standalone Browser App toggle.
-• Added smart update reminders, first-sentence summary + More changelog dialog, and fixed mobile changelog loading and TV scrolling while downloading.
-• Refined TV Voice AI glow and System Default TV font weight.

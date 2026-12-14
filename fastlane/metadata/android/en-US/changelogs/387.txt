@@ -1,7 +1,0 @@
-RNA. TV 3.8.7 (versionCode 387)
-
-- Renamed TV ADB app to ADB Tools with new custom logo and fixed D-pad focus when auto-connected.
-- Upgraded ADB AI into a conversational agent that runs, inspects, and modifies shell scripts across turns.
-- Updated Gemini API key model list to lightweight models by default (Gemini 3.5 Flash-Lite, 3.6 Flash, 4 Hydrogen, etc.).
-- Redesigned Mobile ADB with a clean Connection screen -> 4-tab workspace (Tools, Shell & AI, System, Settings), dedicated tool sub-windows, TV Screen Recording pulled directly to phone, and TV App Manager.
-- Added Universal Mouse Cursor (matching browser cursor design, double-click D-pad to scroll, Back to dismiss), Take Screenshot to Downloads, and Screen Recording (with confirmation popup and optional top-left red timer) to Button Remapper across all apps.

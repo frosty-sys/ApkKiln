@@ -1,7 +1,0 @@
-RNA. TV 3.9.1 (versionCode 391)
-
-- Fixed TV keyboard getting stuck and blocking submit/navigation in Search and Browser on Android 11 TVs (both RNA TV Keyboard and third-party IMEs like LeanKeyboard).
-- Fixed background and overlay videos auto-pausing after ~2 seconds.
-- Upgraded Ultra Performance Browser with Bookmarks, History, Private Mode, Desktop/Mobile UA, Virtual Mouse, Zoom, HTML5 Fullscreen video, and Downloads.
-- Redesigned Standard and Ultra Control Panels to match RNA's unified Material 3 aesthetic with proper SVG icon badges and synced v3.9 toggles.
-- Added AI_SYSTEM.md developer documentation and updated README.md project structure.

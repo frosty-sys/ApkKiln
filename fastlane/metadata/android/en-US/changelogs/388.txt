@@ -1,7 +1,0 @@
-RNA. TV 3.8.8 (versionCode 388)
-
-- Redesigned Control Panel with a clean, minimalist obsidian-glass UI matching the rest of RNA. TV.
-- Added ADB Tools directly inside Control Panel Functions and an optional toggle in System & AI to hide or show ADB Tools in the Apps drawer.
-- Replaced fake RAM cleaner with a real ADB Background App & RAM Killer (keeps only RNA and your active app running) plus optional Force Replace Stock Launcher in ADB Tools.
-- Redesigned TV App Editor with a sleek select-first pop-up workflow (click Name, Logo, Package, Version, etc. to edit).
-- Added automatic persistent memory to ADB AI, right-side Up/Down scroll arrows in AI Chat and ADB Chat/Shell, and Markdown formatting support across Release Notes, AI Assistant, and ADB Shell.

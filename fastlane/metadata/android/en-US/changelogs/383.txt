@@ -1,5 +1,0 @@
-RNA. TV 3.8.3 (versionCode 383)
-
-• Redesigned TV Voice AI overlay into an Obsidian Prism floating dock with ambient prism halos and full-width Markdown response typography.
-• Added live 4-bar acoustic equalizer wave animation to the voice orb and streamlined icon-only action chips (dismiss cleanly with Back).
-• Synced all live TV Voice AI overlay exchanges directly into the RNA AI app's persistent conversation history in real time.

@@ -1,6 +1,0 @@
-RNA. TV 3.8.2 (versionCode 382)
-
-• Redesigned landscape Xbox, PPSSPP, and PSP controllers with obsidian glass UI, larger knurled PSP analog stick, and optional Proportional PSP Analog pulsing.
-• Upgraded normal TV Remote buttons to real IME/hardware key injection before Accessibility fallback.
-• Added sleek compact TV Voice AI dock with ambient glow and fixed first-tap microphone hang.
-• Improved Autonomous Agent overlay stability with non-blocking pass-through input and reliable cross-app control.
