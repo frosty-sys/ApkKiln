@@ -425,13 +425,11 @@ fun TvLiveWallpaperBackground(
     val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
     var resolvedFile by remember(liveWallpaperUri) { mutableStateOf<File?>(null) }
     var effectiveRes by remember(configuredResolution) { mutableStateOf(configuredResolution) }
-    var autoPausedBySevereLag by remember(liveWallpaperUri, configuredResolution) { mutableStateOf(false) }
     var managedPlayerRef by remember(liveWallpaperUri) { mutableStateOf<ManagedWallpaperMediaPlayer?>(null) }
     var isPlayerPrepared by remember(liveWallpaperUri) { mutableStateOf(false) }
     var textureViewRef by remember(liveWallpaperUri) { mutableStateOf<TextureView?>(null) }
 
     val latestShouldPlay by androidx.compose.runtime.rememberUpdatedState(shouldPlay)
-    val latestAutoPaused by androidx.compose.runtime.rememberUpdatedState(autoPausedBySevereLag)
 
     LaunchedEffect(liveWallpaperUri) {
         ensureBundledLiveWallpapersExtracted(context)
@@ -440,21 +438,12 @@ fun TvLiveWallpaperBackground(
         }
     }
 
-    // Update fixed buffer resolution whenever effectiveRes changes
-    LaunchedEffect(effectiveRes, textureViewRef) {
-        val tv = textureViewRef ?: return@LaunchedEffect
-        val (w, h) = resolutionDimensionsForTag(effectiveRes)
-        runCatching {
-            tv.surfaceTexture?.setDefaultBufferSize(w, h)
-        }
-    }
-
     // Strict playback gating: only play/pause when prepared && !released
-    LaunchedEffect(shouldPlay, autoPausedBySevereLag, managedPlayerRef, isPlayerPrepared) {
+    LaunchedEffect(shouldPlay, managedPlayerRef, isPlayerPrepared) {
         val holder = managedPlayerRef ?: return@LaunchedEffect
         if (holder.released || !holder.prepared || !isPlayerPrepared) return@LaunchedEffect
         runCatching {
-            if (shouldPlay && !autoPausedBySevereLag) {
+            if (shouldPlay) {
                 if (!holder.player.isPlaying) {
                     holder.player.start()
                 }
@@ -473,7 +462,7 @@ fun TvLiveWallpaperBackground(
             if (holder.released || !holder.prepared) return@LifecycleEventObserver
             when (event) {
                 androidx.lifecycle.Lifecycle.Event.ON_RESUME -> {
-                    if (latestShouldPlay && !latestAutoPaused) {
+                    if (latestShouldPlay) {
                         runCatching {
                             if (!holder.player.isPlaying) {
                                 holder.player.start()
@@ -498,9 +487,9 @@ fun TvLiveWallpaperBackground(
         }
     }
 
-    // Choreographer frame-time lag detector while live video is playing
-    DisposableEffect(shouldPlay, effectiveRes, autoPausedBySevereLag) {
-        if (!shouldPlay || autoPausedBySevereLag) {
+    // Gentle Choreographer resolution step-down only under sustained severe jank; NEVER auto-pauses playback
+    DisposableEffect(shouldPlay, effectiveRes) {
+        if (!shouldPlay || effectiveRes.equals("360p", ignoreCase = true)) {
             return@DisposableEffect onDispose {}
         }
         val choreographer = Choreographer.getInstance()
@@ -510,9 +499,9 @@ fun TvLiveWallpaperBackground(
             override fun doFrame(frameTimeNanos: Long) {
                 if (lastFrameNanos != 0L) {
                     val deltaMs = (frameTimeNanos - lastFrameNanos) / 1_000_000L
-                    if (deltaMs > 85L) {
+                    if (deltaMs > 150L) {
                         consecutiveJankFrames++
-                        if (consecutiveJankFrames >= 14) {
+                        if (consecutiveJankFrames >= 45) {
                             consecutiveJankFrames = 0
                             when (effectiveRes.lowercase()) {
                                 "1080p" -> {
@@ -527,17 +516,14 @@ fun TvLiveWallpaperBackground(
                                     effectiveRes = "360p"
                                     onAutoResolutionStepDown("360p")
                                 }
-                                else -> {
-                                    autoPausedBySevereLag = true
-                                }
                             }
                         }
-                    } else if (deltaMs < 36L) {
+                    } else if (deltaMs < 40L) {
                         consecutiveJankFrames = (consecutiveJankFrames - 1).coerceAtLeast(0)
                     }
                 }
                 lastFrameNanos = frameTimeNanos
-                if (shouldPlay && !autoPausedBySevereLag) {
+                if (shouldPlay) {
                     choreographer.postFrameCallback(this)
                 }
             }
@@ -590,11 +576,19 @@ fun TvLiveWallpaperBackground(
                                     isPlayerPrepared = false
                                     true
                                 }
+                                mp.setOnCompletionListener { completedPlayer ->
+                                    if (!holder.released && holder.prepared && latestShouldPlay) {
+                                        runCatching {
+                                            completedPlayer.seekTo(0)
+                                            completedPlayer.start()
+                                        }
+                                    }
+                                }
                                 mp.setOnPreparedListener { preparedPlayer ->
                                     if (holder.released) return@setOnPreparedListener
                                     holder.prepared = true
                                     isPlayerPrepared = true
-                                    if (latestShouldPlay && !latestAutoPaused) {
+                                    if (latestShouldPlay) {
                                         runCatching {
                                             if (!preparedPlayer.isPlaying) {
                                                 preparedPlayer.start()
@@ -613,8 +607,7 @@ fun TvLiveWallpaperBackground(
                         }
 
                         override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) {
-                            val (bufW, bufH) = resolutionDimensionsForTag(effectiveRes)
-                            runCatching { surface.setDefaultBufferSize(bufW, bufH) }
+                            // Do not reset buffer size mid-playback to avoid stalling hardware video decoders
                         }
 
                         override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
@@ -633,9 +626,9 @@ fun TvLiveWallpaperBackground(
                 val holder = managedPlayerRef
                 if (holder != null && !holder.released && holder.prepared) {
                     runCatching {
-                        if (shouldPlay && !autoPausedBySevereLag && !holder.player.isPlaying) {
+                        if (shouldPlay && !holder.player.isPlaying) {
                             holder.player.start()
-                        } else if ((!shouldPlay || autoPausedBySevereLag) && holder.player.isPlaying) {
+                        } else if (!shouldPlay && holder.player.isPlaying) {
                             holder.player.pause()
                         }
                     }
@@ -861,7 +854,7 @@ fun TvLiveWallpaperBackground(
     TvLiveWallpaperBackground(
         liveWallpaperUri = videoUri,
         configuredResolution = if (performanceMode) "360p" else preferredResolution.id,
-        shouldPlay = shouldPlay && !performanceMode,
+        shouldPlay = shouldPlay,
         onAutoResolutionStepDown = { steppedId ->
             onAutoResolutionStepDown(LiveWallpaperResolution.fromId(steppedId))
         },

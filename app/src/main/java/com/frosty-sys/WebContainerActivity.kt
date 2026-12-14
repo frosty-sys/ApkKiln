@@ -152,9 +152,8 @@ class WebContainerActivity : ComponentActivity() {
                     }
                     var media = document.querySelectorAll('video, audio');
                     for (var k = 0; k < media.length; k++) {
-                        media[k].setAttribute('preload', 'none');
-                        if (!media[k].dataset.rnaUserPlayed && !media[k].paused) {
-                            try { media[k].pause(); } catch(e) {}
+                        if (media[k].paused && !media[k].getAttribute('autoplay')) {
+                            media[k].setAttribute('preload', 'metadata');
                         }
                     }
                     if (!window.__rnaRafThrottled) {

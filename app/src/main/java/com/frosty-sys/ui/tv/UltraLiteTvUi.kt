@@ -60,10 +60,12 @@ import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.HourglassTop
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Launch
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Terminal
@@ -1806,6 +1808,12 @@ internal fun UltraLiteControlPanelDialog(
     nightWarmthIntensity: Float,
     onChangeNightWarmth: (Float) -> Unit,
     onLaunchAmbientMode: () -> Unit,
+    showScreenTimeAsApp: Boolean = false,
+    onToggleScreenTimeAsApp: (Boolean) -> Unit = {},
+    showNowPlayingWidget: Boolean = false,
+    onToggleNowPlayingWidget: (Boolean) -> Unit = {},
+    homeWidgetsEnabled: Boolean = false,
+    onToggleHomeWidgets: (Boolean) -> Unit = {},
     onOpenBackupRestore: () -> Unit = {},
     onOpenScreenTime: () -> Unit = {},
     onOpenCustomDisplay: () -> Unit = {},
@@ -1870,158 +1878,252 @@ internal fun UltraLiteControlPanelDialog(
         }
     }
 
+    val cpDialogShape = RoundedCornerShape(28.dp)
+    val cpDialogBg = Color(0xFF141620)
+    val cpRailBg = Color(0xFF1A1D2B)
+    val cpTileBg = Color(0xFF1E2130)
+    val cpBorder = Color(0x33FFFFFF)
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        Row(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(LiteBg)
-                .padding(horizontal = 28.dp, vertical = 22.dp)
+                .background(Color(0xE005070D))
                 .testTag("tv_rna_settings_dialog"),
-            horizontalArrangement = Arrangement.spacedBy(20.dp)
+            contentAlignment = Alignment.Center
         ) {
-            // Left Sidebar
-            Column(
+            Row(
                 modifier = Modifier
-                    .width(268.dp)
-                    .fillMaxHeight()
-                    .clip(LiteCardShape)
-                    .background(LiteSurface)
-                    .border(1.dp, LiteBorder, LiteCardShape)
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.SpaceBetween
+                    .fillMaxWidth(0.92f)
+                    .fillMaxHeight(0.88f)
+                    .clip(cpDialogShape)
+                    .background(cpDialogBg)
+                    .border(1.dp, cpBorder, cpDialogShape)
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+                // Left Sidebar (Unified M3 Tonal Rail, Flat GPU-Fast)
+                Column(
+                    modifier = Modifier
+                        .width(252.dp)
+                        .fillMaxHeight()
+                        .background(cpRailBg)
+                        .padding(horizontal = 16.dp, vertical = 20.dp),
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Bolt,
-                                contentDescription = null,
-                                tint = EmeraldSuccess,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Text(
-                                text = "RNA. Controls",
-                                color = LiteTextPrimary,
-                                fontWeight = FontWeight.Black,
-                                fontSize = 18.sp
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(CircleShape)
+                                        .background(CyanPrimary.copy(alpha = 0.18f))
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Tune,
+                                        contentDescription = null,
+                                        tint = CyanPrimary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                                Text(
+                                    text = "Control Panel",
+                                    color = Color.White,
+                                    fontFamily = DisplayFontFamily,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 18.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            var closeFocused by remember { mutableStateOf(false) }
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(if (closeFocused) Color.White else Color(0xFF222534))
+                                    .border(
+                                        width = if (closeFocused) 2.dp else 1.dp,
+                                        color = if (closeFocused) Color.White else Color(0x38FFFFFF),
+                                        shape = CircleShape
+                                    )
+                                    .onFocusChanged { closeFocused = it.isFocused }
+                                    .clickable { onDismiss() }
+                                    .testTag("tv_rna_settings_close_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Close",
+                                    tint = if (closeFocused) Color(0xFF12131A) else Color(0xFFE4E1E9),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
                         }
-                        var closeFocused by remember { mutableStateOf(false) }
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(1.dp)
+                                .background(Color(0x22FFFFFF))
+                        )
+
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ControlPanelTab.entries.forEach { tab ->
+                                val isSel = selectedTab == tab
+                                var tabFocused by remember { mutableStateOf(false) }
+                                val tabShape = RoundedCornerShape(16.dp)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .clip(tabShape)
+                                        .background(
+                                            when {
+                                                tabFocused -> Color.White
+                                                isSel -> tab.accent.copy(alpha = 0.16f)
+                                                else -> Color.Transparent
+                                            }
+                                        )
+                                        .border(
+                                            width = if (tabFocused) 2.dp else if (isSel) 1.dp else 0.dp,
+                                            color = when {
+                                                tabFocused -> Color.White
+                                                isSel -> tab.accent.copy(alpha = 0.45f)
+                                                else -> Color.Transparent
+                                            },
+                                            shape = tabShape
+                                        )
+                                        .onFocusChanged { tabFocused = it.isFocused }
+                                        .clickable {
+                                            selectedTab = tab
+                                            onTabChanged(tab)
+                                        }
+                                        .padding(horizontal = 12.dp)
+                                        .testTag("control_tab_${tab.name.lowercase()}"),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(11.dp)
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .size(30.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                when {
+                                                    tabFocused -> Color(0xFF12131A).copy(alpha = 0.10f)
+                                                    isSel -> tab.accent.copy(alpha = 0.22f)
+                                                    else -> Color(0xFF222534)
+                                                }
+                                            )
+                                    ) {
+                                        Icon(
+                                            imageVector = tab.icon,
+                                            contentDescription = null,
+                                            tint = when {
+                                                tabFocused -> Color(0xFF12131A)
+                                                isSel -> tab.accent
+                                                else -> Color(0xFFA0A5BA)
+                                            },
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = tab.title,
+                                        color = when {
+                                            tabFocused -> Color(0xFF12131A)
+                                            isSel -> Color.White
+                                            else -> Color(0xFFB4B9CE)
+                                        },
+                                        fontFamily = BodyFontFamily,
+                                        fontWeight = if (isSel || tabFocused) FontWeight.Bold else FontWeight.Medium,
+                                        fontSize = 14.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = "RNA. TV  v${com.frostysys.BuildConfig.VERSION_NAME}",
+                        color = Color(0xFF7B829C),
+                        fontFamily = MonoFontFamily,
+                        fontSize = 11.sp,
+                        modifier = Modifier.padding(horizontal = 8.dp)
+                    )
+                }
+
+                // Hairline Divider
+                Box(
+                    modifier = Modifier
+                        .width(1.dp)
+                        .fillMaxHeight()
+                        .background(Color(0x22FFFFFF))
+                )
+
+                // Right Content Pane
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .padding(horizontal = 28.dp, vertical = 22.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .size(34.dp)
+                                .size(38.dp)
                                 .clip(CircleShape)
-                                .background(if (closeFocused) Color.White else LiteSurfaceAlt)
-                                .border(1.dp, if (closeFocused) CyanPrimary else LiteBorder, CircleShape)
-                                .onFocusChanged { closeFocused = it.isFocused }
-                                .clickable { onDismiss() }
-                                .testTag("tv_rna_settings_close_btn")
+                                .background(selectedTab.accent.copy(alpha = 0.18f))
+                                .border(1.dp, selectedTab.accent.copy(alpha = 0.40f), CircleShape)
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = "Close",
-                                tint = if (closeFocused) LiteTextDark else LiteTextPrimary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(6.dp))
-
-                    ControlPanelTab.entries.forEach { tab ->
-                        val isSel = selectedTab == tab
-                        var tabFocused by remember { mutableStateOf(false) }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(46.dp)
-                                .clip(LiteCardShape)
-                                .background(
-                                    when {
-                                        tabFocused -> tab.accent
-                                        isSel -> LiteSurfaceAlt
-                                        else -> Color.Transparent
-                                    }
-                                )
-                                .border(
-                                    width = if (tabFocused || isSel) 1.5.dp else 0.dp,
-                                    color = when {
-                                        tabFocused -> Color.White
-                                        isSel -> tab.accent
-                                        else -> Color.Transparent
-                                    },
-                                    shape = LiteCardShape
-                                )
-                                .onFocusChanged { tabFocused = it.isFocused }
-                                .clickable {
-                                    selectedTab = tab
-                                    onTabChanged(tab)
-                                }
-                                .padding(horizontal = 12.dp)
-                                .testTag("control_tab_${tab.name.lowercase()}"),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Icon(
-                                imageVector = tab.icon,
+                                imageVector = selectedTab.icon,
                                 contentDescription = null,
-                                tint = if (tabFocused) LiteTextDark else if (isSel) tab.accent else LiteTextMuted,
-                                modifier = Modifier.size(19.dp)
-                            )
-                            Text(
-                                text = tab.title,
-                                color = if (tabFocused) LiteTextDark else LiteTextPrimary,
-                                fontWeight = if (isSel || tabFocused) FontWeight.Bold else FontWeight.Medium,
-                                fontSize = 14.sp,
-                                maxLines = 1
+                                tint = selectedTab.accent,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
+                        Text(
+                            text = selectedTab.title,
+                            color = Color.White,
+                            fontFamily = DisplayFontFamily,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 22.sp
+                        )
                     }
-                }
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(1.dp)
+                            .background(Color(0x20FFFFFF))
+                    )
+                    Spacer(modifier = Modifier.height(16.dp))
 
-                Text(
-                    text = "Ultra Lite UI",
-                    color = EmeraldSuccess,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 12.sp
-                )
-            }
-
-            // Right Content Pane
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .clip(LiteCardShape)
-                    .background(LiteSurface)
-                    .border(1.dp, LiteBorder, LiteCardShape)
-                    .padding(20.dp)
-            ) {
-                Text(
-                    text = selectedTab.title,
-                    color = LiteTextPrimary,
-                    fontWeight = FontWeight.Black,
-                    fontSize = 20.sp
-                )
-                Spacer(modifier = Modifier.height(14.dp))
-
-                when (selectedTab) {
-                    ControlPanelTab.HOME_LAYOUT -> {
-                        LazyColumn(
-                            modifier = Modifier.fillMaxSize(),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
+                    when (selectedTab) {
+                        ControlPanelTab.HOME_LAYOUT -> {
+                            LazyColumn(
+                                modifier = Modifier.fillMaxSize(),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
                             item {
                                 val currentFont = AppFontManager.selectedOption
                                 val currentFontFamily = remember(currentFont.id) {
@@ -2124,6 +2226,36 @@ internal fun UltraLiteControlPanelDialog(
                                     accent = Color(0xFFFF3B3B),
                                     onToggle = onToggleYoutubeSearchBar,
                                     modifier = Modifier.fillMaxWidth().testTag("toggle_youtube_search_bar")
+                                )
+                            }
+                            item {
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    LiteToggleTile(
+                                        title = "Now Playing Widget",
+                                        icon = Icons.Default.MusicNote,
+                                        checked = showNowPlayingWidget,
+                                        accent = CyanPrimary,
+                                        onToggle = onToggleNowPlayingWidget,
+                                        modifier = Modifier.weight(1f).testTag("toggle_now_playing_widget")
+                                    )
+                                    LiteToggleTile(
+                                        title = "Home Widgets",
+                                        icon = Icons.Default.Widgets,
+                                        checked = homeWidgetsEnabled,
+                                        accent = VioletSecondary,
+                                        onToggle = onToggleHomeWidgets,
+                                        modifier = Modifier.weight(1f).testTag("toggle_home_widgets")
+                                    )
+                                }
+                            }
+                            item {
+                                LiteToggleTile(
+                                    title = "Screen Time in Apps",
+                                    icon = Icons.Default.HourglassTop,
+                                    checked = showScreenTimeAsApp,
+                                    accent = AmberAccent,
+                                    onToggle = onToggleScreenTimeAsApp,
+                                    modifier = Modifier.fillMaxWidth().testTag("toggle_screen_time_app")
                                 )
                             }
                             item {
@@ -2646,6 +2778,7 @@ internal fun UltraLiteControlPanelDialog(
             }
         }
     }
+    }
 
     if (showFontPickerDialog) {
         AppFontPickerDialog(
@@ -2666,26 +2799,21 @@ private fun LiteToggleTile(
     modifier: Modifier = Modifier
 ) {
     var focused by remember { mutableStateOf(false) }
+    val tileShape = RoundedCornerShape(18.dp)
     Row(
         modifier = modifier
             .ultraGpuFocusScale(focused, 1.02f)
-            .height(58.dp)
-            .clip(LiteCardShape)
-            .background(
-                when {
-                    focused -> accent
-                    checked -> LiteSurfaceAlt
-                    else -> LiteBg
-                }
-            )
+            .height(62.dp)
+            .clip(tileShape)
+            .background(if (focused) Color.White else Color(0xFF1E2130))
             .border(
-                width = if (focused || checked) 1.5.dp else 1.dp,
+                width = if (focused) 2.dp else 1.dp,
                 color = when {
                     focused -> Color.White
-                    checked -> accent
-                    else -> LiteBorder
+                    checked -> accent.copy(alpha = 0.40f)
+                    else -> Color(0x28FFFFFF)
                 },
-                shape = LiteCardShape
+                shape = tileShape
             )
             .onFocusChanged { focused = it.isFocused }
             .clickable { onToggle(!checked) }
@@ -2695,20 +2823,38 @@ private fun LiteToggleTile(
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(11.dp),
             modifier = Modifier.weight(1f)
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = if (focused) LiteTextDark else accent,
-                modifier = Modifier.size(20.dp)
-            )
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(
+                        when {
+                            focused -> Color(0xFF12131A).copy(alpha = 0.10f)
+                            checked -> accent.copy(alpha = 0.18f)
+                            else -> Color(0xFF282C3E)
+                        }
+                    )
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = when {
+                        focused -> Color(0xFF12131A)
+                        checked -> accent
+                        else -> Color(0xFF9EA4BA)
+                    },
+                    modifier = Modifier.size(18.dp)
+                )
+            }
             Text(
                 text = title,
-                color = if (focused) LiteTextDark else LiteTextPrimary,
+                color = if (focused) Color(0xFF12131A) else Color.White,
                 fontFamily = BodyFontFamily,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.SemiBold,
                 fontSize = 13.5.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -2717,22 +2863,22 @@ private fun LiteToggleTile(
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
-                .clip(RoundedCornerShape(10.dp))
+                .clip(RoundedCornerShape(50))
                 .background(
                     when {
-                        focused -> LiteTextDark
+                        focused -> Color(0xFF12131A)
                         checked -> accent
-                        else -> LiteSurface
+                        else -> Color(0xFF2A2E40)
                     }
                 )
-                .padding(horizontal = 10.dp, vertical = 4.dp)
+                .padding(horizontal = 11.dp, vertical = 4.dp)
         ) {
             Text(
                 text = if (checked) "ON" else "OFF",
                 color = when {
                     focused -> Color.White
-                    checked -> LiteTextDark
-                    else -> LiteTextMuted
+                    checked -> Color(0xFF12131A)
+                    else -> Color(0xFF9EA4BA)
                 },
                 fontWeight = FontWeight.ExtraBold,
                 fontSize = 11.sp
@@ -2748,18 +2894,20 @@ private fun LiteChipRowSection(
     options: List<Pair<String, Boolean>>,
     onSelect: (Int) -> Unit
 ) {
+    val sectionShape = RoundedCornerShape(18.dp)
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(LiteCardShape)
-            .background(LiteBg)
-            .border(1.dp, LiteBorder, LiteCardShape)
+            .clip(sectionShape)
+            .background(Color(0xFF1E2130))
+            .border(1.dp, Color(0x28FFFFFF), sectionShape)
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Text(
             text = title,
-            color = LiteTextPrimary,
+            color = Color.White,
+            fontFamily = BodyFontFamily,
             fontWeight = FontWeight.Bold,
             fontSize = 14.sp
         )
@@ -2774,27 +2922,27 @@ private fun LiteChipRowSection(
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .height(38.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .height(36.dp)
+                        .clip(RoundedCornerShape(50))
                         .background(
                             when {
-                                focused -> accent
-                                selected -> LiteSurfaceAlt
-                                else -> LiteSurface
+                                focused -> Color.White
+                                selected -> accent
+                                else -> Color(0xFF282C3E)
                             }
                         )
                         .border(
-                            width = if (focused || selected) 1.5.dp else 1.dp,
-                            color = if (focused) Color.White else if (selected) accent else LiteBorder,
-                            shape = RoundedCornerShape(10.dp)
+                            width = if (focused) 2.dp else 1.dp,
+                            color = if (focused || selected) Color.White else Color(0x28FFFFFF),
+                            shape = RoundedCornerShape(50)
                         )
                         .onFocusChanged { focused = it.isFocused }
                         .clickable { onSelect(idx) }
-                        .padding(horizontal = 14.dp)
+                        .padding(horizontal = 16.dp)
                 ) {
                     Text(
                         text = label,
-                        color = if (focused) LiteTextDark else LiteTextPrimary,
+                        color = if (focused || selected) Color(0xFF12131A) else Color(0xFFE4E1E9),
                         fontWeight = FontWeight.Bold,
                         fontSize = 12.sp
                     )
@@ -2813,38 +2961,51 @@ private fun LiteFnCard(
     modifier: Modifier = Modifier
 ) {
     var focused by remember { mutableStateOf(false) }
+    val cardShape = RoundedCornerShape(18.dp)
     Row(
         modifier = modifier
             .ultraGpuFocusScale(focused, 1.025f)
             .fillMaxWidth()
-            .height(64.dp)
-            .clip(LiteCardShape)
-            .background(if (focused) accent else LiteBg)
+            .height(68.dp)
+            .clip(cardShape)
+            .background(if (focused) Color.White else Color(0xFF1E2130))
             .border(
                 width = if (focused) 2.dp else 1.dp,
-                color = if (focused) Color.White else LiteBorder,
-                shape = LiteCardShape
+                color = if (focused) Color.White else Color(0x28FFFFFF),
+                shape = cardShape
             )
             .onFocusChanged { focused = it.isFocused }
             .clickable { onClick() }
-            .padding(horizontal = 12.dp),
+            .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = if (focused) LiteTextDark else accent,
-            modifier = Modifier.size(20.dp)
-        )
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(36.dp)
+                .clip(CircleShape)
+                .background(
+                    if (focused) Color(0xFF12131A).copy(alpha = 0.10f)
+                    else accent.copy(alpha = 0.18f)
+                )
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (focused) Color(0xFF12131A) else accent,
+                modifier = Modifier.size(19.dp)
+            )
+        }
         Text(
             text = title,
-            color = if (focused) LiteTextDark else LiteTextPrimary,
-            fontFamily = DisplayFontFamily,
-            fontWeight = FontWeight.Bold,
-            fontSize = 13.sp,
+            color = if (focused) Color(0xFF12131A) else Color.White,
+            fontFamily = BodyFontFamily,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 13.5.sp,
             maxLines = 2,
-            overflow = TextOverflow.Ellipsis
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
         )
     }
 }

@@ -65,6 +65,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -73,10 +76,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -436,19 +441,37 @@ fun TvSearchUtilityDialog(
     }
 
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = {
+            com.frostysys.RnaTvInputMethodService.instance?.forceHideKeyboard()
+            onDismiss()
+        },
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         EnableSystemKeyboardInDialog()
         val dialogView = LocalView.current
         val dialogKeyboardController = LocalSoftwareKeyboardController.current
+        val dialogFocusManager = LocalFocusManager.current
+        val rnaDefaultIme = isRnaKeyboardDefaultIme(context)
+        val keyboardBtnFocusRequester = remember { FocusRequester() }
+        val askAiBtnFocusRequester = remember { FocusRequester() }
+
+        fun submitSearchAction() {
+            dialogKeyboardController?.hide()
+            com.frostysys.RnaTvInputMethodService.instance?.forceHideKeyboard()
+            showSearchKeyboard = false
+            val targetQuery = query.trim()
+            if (targetQuery.isNotEmpty()) {
+                runGeminiSmartSearch(targetQuery)
+            }
+            askAiBtnFocusRequester.safeRequestFocus()
+        }
 
         LaunchedEffect(Unit) {
             delay(80L)
             try {
                 searchFieldFocusRequester.requestFocus()
             } catch (_: Exception) {}
-            if (!isRnaKeyboardDefaultIme(context)) {
+            if (!rnaDefaultIme) {
                 openDeviceDefaultKeyboard(
                     context = context,
                     view = dialogView,
@@ -482,7 +505,11 @@ fun TvSearchUtilityDialog(
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         IconButton(
-                            onClick = onDismiss,
+                            onClick = {
+                                dialogKeyboardController?.hide()
+                                com.frostysys.RnaTvInputMethodService.instance?.forceHideKeyboard()
+                                onDismiss()
+                            },
                             modifier = Modifier
                                 .size(48.dp)
                                 .clip(CircleShape)
@@ -499,6 +526,7 @@ fun TvSearchUtilityDialog(
                         OutlinedTextField(
                             value = query,
                             onValueChange = { query = it },
+                            readOnly = rnaDefaultIme,
                             placeholder = {
                                 Text(
                                     "Ask AI anything, or search TV Apps, Files & Web...",
@@ -528,6 +556,13 @@ fun TvSearchUtilityDialog(
                                 }
                             },
                             singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(
+                                onSearch = { submitSearchAction() },
+                                onGo = { submitSearchAction() },
+                                onDone = { submitSearchAction() },
+                                onSend = { submitSearchAction() }
+                            ),
                             shape = RoundedCornerShape(28.dp),
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedContainerColor = Color(0xFF1E202B),
@@ -545,14 +580,20 @@ fun TvSearchUtilityDialog(
                                     view = dialogView,
                                     focusRequester = searchFieldFocusRequester,
                                     keyboardController = dialogKeyboardController,
-                                    onOpenRnaKeyboard = { showSearchKeyboard = true }
+                                    onOpenRnaKeyboard = { showSearchKeyboard = true },
+                                    onSubmit = { submitSearchAction() },
+                                    onEscapeDown = { dialogFocusManager.moveFocus(FocusDirection.Down) },
+                                    onEscapeRight = { keyboardBtnFocusRequester.safeRequestFocus() },
+                                    onBackDismiss = { onDismiss() },
+                                    isReadOnly = rnaDefaultIme,
+                                    focusManager = dialogFocusManager
                                 )
                                 .testTag("tv_search_input_field")
                         )
 
                         Button(
                             onClick = {
-                                if (isRnaKeyboardDefaultIme(context)) {
+                                if (rnaDefaultIme) {
                                     showSearchKeyboard = true
                                 } else {
                                     openDeviceDefaultKeyboard(
@@ -570,6 +611,7 @@ fun TvSearchUtilityDialog(
                             shape = RoundedCornerShape(24.dp),
                             modifier = Modifier
                                 .height(52.dp)
+                                .focusRequester(keyboardBtnFocusRequester)
                                 .testTag("tv_search_keyboard_button")
                         ) {
                             Text("Keyboard", fontWeight = FontWeight.Bold, fontSize = 12.sp)
@@ -577,6 +619,8 @@ fun TvSearchUtilityDialog(
 
                         Button(
                             onClick = {
+                                dialogKeyboardController?.hide()
+                                com.frostysys.RnaTvInputMethodService.instance?.forceHideKeyboard()
                                 val targetQuery = query.ifBlank { "Best free streaming & gaming websites for Android TV" }
                                 if (query.isBlank()) query = targetQuery
                                 runGeminiSmartSearch(targetQuery)
@@ -588,6 +632,7 @@ fun TvSearchUtilityDialog(
                             shape = RoundedCornerShape(24.dp),
                             modifier = Modifier
                                 .height(52.dp)
+                                .focusRequester(askAiBtnFocusRequester)
                                 .testTag("tv_search_ai_button")
                         ) {
                             Icon(imageVector = Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -1108,13 +1153,11 @@ fun TvSearchUtilityDialog(
                     }
                 },
                 onSearchOrSubmit = {
-                    showSearchKeyboard = false
-                    if (query.isNotBlank()) {
-                        runGeminiSmartSearch(query.trim())
-                    }
+                    submitSearchAction()
                 },
                 onDismiss = {
                     showSearchKeyboard = false
+                    askAiBtnFocusRequester.safeRequestFocus()
                 }
             )
         }

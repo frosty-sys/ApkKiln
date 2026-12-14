@@ -2765,6 +2765,8 @@ fun GoogleTvLauncherScreen(
                     else -> if (ultraModeEnabled) {
                         UltraLiteBrowserTab(
                             initialUrl = browserTargetUrl,
+                            activeProfileId = activeProfile.id,
+                            isolateProfileWebData = activeProfile.isolateBrowserData,
                             isFullScreen = isBrowserFullScreen,
                             onToggleFullScreen = { isBrowserFullScreen = it },
                             launcherTopBarFocusRequester = homeTabFocusRequester,
@@ -4609,6 +4611,12 @@ private fun LauncherControlPanelSwitch(
             nightWarmthIntensity = nightWarmthIntensity,
             onChangeNightWarmth = onChangeNightWarmth,
             onLaunchAmbientMode = onLaunchAmbientMode,
+            showScreenTimeAsApp = showScreenTimeAsApp,
+            onToggleScreenTimeAsApp = onToggleScreenTimeAsApp,
+            showNowPlayingWidget = showNowPlayingWidget,
+            onToggleNowPlayingWidget = onToggleNowPlayingWidget,
+            homeWidgetsEnabled = homeWidgetsEnabled,
+            onToggleHomeWidgets = onToggleHomeWidgets,
             onOpenBackupRestore = onOpenBackupRestore,
             onOpenScreenTime = onOpenScreenTime,
             onOpenCustomDisplay = onOpenCustomDisplay,
@@ -5986,8 +5994,30 @@ private fun HomeYoutubeSearchBar(
                             cursorBrush = SolidColor(ytRed),
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                             keyboardActions = KeyboardActions(
-                                onSearch = { onSubmitSearch(query) },
-                                onDone = { onSubmitSearch(query) }
+                                onSearch = {
+                                    onInlineEditingChange(false)
+                                    keyboardController?.hide()
+                                    com.frostysys.RnaTvInputMethodService.instance?.forceHideKeyboard()
+                                    onSubmitSearch(query)
+                                },
+                                onDone = {
+                                    onInlineEditingChange(false)
+                                    keyboardController?.hide()
+                                    com.frostysys.RnaTvInputMethodService.instance?.forceHideKeyboard()
+                                    onSubmitSearch(query)
+                                },
+                                onGo = {
+                                    onInlineEditingChange(false)
+                                    keyboardController?.hide()
+                                    com.frostysys.RnaTvInputMethodService.instance?.forceHideKeyboard()
+                                    onSubmitSearch(query)
+                                },
+                                onSend = {
+                                    onInlineEditingChange(false)
+                                    keyboardController?.hide()
+                                    com.frostysys.RnaTvInputMethodService.instance?.forceHideKeyboard()
+                                    onSubmitSearch(query)
+                                }
                             ),
                             decorationBox = { innerTextField ->
                                 Box(
@@ -6014,10 +6044,12 @@ private fun HomeYoutubeSearchBar(
                                 .onPreviewKeyEvent { ev ->
                                     val native = ev.nativeKeyEvent
                                     when (native.keyCode) {
-                                        KeyEvent.KEYCODE_BACK -> {
+                                        KeyEvent.KEYCODE_BACK,
+                                        KeyEvent.KEYCODE_ESCAPE -> {
                                             if (native.action == KeyEvent.ACTION_UP) {
                                                 onInlineEditingChange(false)
                                                 keyboardController?.hide()
+                                                com.frostysys.RnaTvInputMethodService.instance?.forceHideKeyboard()
                                                 searchFocusRequester.safeRequestFocus()
                                             }
                                             true
@@ -6026,22 +6058,45 @@ private fun HomeYoutubeSearchBar(
                                             if (native.action == KeyEvent.ACTION_DOWN) {
                                                 onInlineEditingChange(false)
                                                 keyboardController?.hide()
+                                                com.frostysys.RnaTvInputMethodService.instance?.forceHideKeyboard()
                                                 upFocusRequester.safeRequestFocus()
-                                            } else true
+                                            }
+                                            true
                                         }
                                         KeyEvent.KEYCODE_DPAD_DOWN -> {
                                             if (native.action == KeyEvent.ACTION_DOWN) {
                                                 onInlineEditingChange(false)
                                                 keyboardController?.hide()
+                                                com.frostysys.RnaTvInputMethodService.instance?.forceHideKeyboard()
                                                 downFocusRequester.safeRequestFocus()
-                                            } else true
+                                            }
+                                            true
                                         }
-                                        KeyEvent.KEYCODE_ENTER,
-                                        KeyEvent.KEYCODE_NUMPAD_ENTER -> {
-                                            if (native.action == KeyEvent.ACTION_UP && query.isNotBlank()) {
-                                                onSubmitSearch(query)
+                                        KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                                            if (query.isBlank()) {
+                                                if (native.action == KeyEvent.ACTION_DOWN) {
+                                                    onInlineEditingChange(false)
+                                                    keyboardController?.hide()
+                                                    com.frostysys.RnaTvInputMethodService.instance?.forceHideKeyboard()
+                                                    submitBtnFocusRequester.safeRequestFocus()
+                                                }
                                                 true
                                             } else false
+                                        }
+                                        KeyEvent.KEYCODE_ENTER,
+                                        KeyEvent.KEYCODE_NUMPAD_ENTER,
+                                        KeyEvent.KEYCODE_SEARCH -> {
+                                            if (native.action == KeyEvent.ACTION_DOWN && native.repeatCount == 0) {
+                                                onInlineEditingChange(false)
+                                                keyboardController?.hide()
+                                                com.frostysys.RnaTvInputMethodService.instance?.forceHideKeyboard()
+                                                if (query.isNotBlank()) {
+                                                    onSubmitSearch(query)
+                                                } else {
+                                                    submitBtnFocusRequester.safeRequestFocus()
+                                                }
+                                            }
+                                            true
                                         }
                                         else -> false
                                     }
@@ -8090,48 +8145,69 @@ private fun TvPowerHubDialog(
             contentAlignment = Alignment.Center
         ) {
             Surface(
-                shape = RoundedCornerShape(26.dp),
-                color = Color(0xF80C101B),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
+                shape = RoundedCornerShape(28.dp),
+                color = Color(0xF2141620),
+                border = BorderStroke(1.dp, Color(0x33FFFFFF)),
                 modifier = Modifier
                     .fillMaxWidth(0.92f)
                     .fillMaxHeight(0.88f)
             ) {
                 Row(modifier = Modifier.fillMaxSize()) {
-                    // LEFT NAVIGATION RAIL (Minimal Obsidian Rail)
+                    // LEFT NAVIGATION RAIL (M3 Tonal Surface matching Wallpaper Picker)
                     Column(
                         modifier = Modifier
-                            .width(236.dp)
+                            .width(252.dp)
                             .fillMaxHeight()
-                            .background(Color(0xFF080B13))
+                            .background(Color(0xFF1A1D2B))
                             .padding(horizontal = 16.dp, vertical = 20.dp),
                         verticalArrangement = Arrangement.SpaceBetween
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                            // Clean Header + Compact Circular Close Button
+                            // Header with M3 Circular SVG Icon Badge + Close Button
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 4.dp)
+                                    .padding(horizontal = 2.dp)
                             ) {
-                                Text(
-                                    text = "Control Panel",
-                                    color = Color.White,
-                                    fontFamily = DisplayFontFamily,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 18.sp,
-                                    maxLines = 1
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = CyanPrimary.copy(alpha = 0.18f),
+                                        modifier = Modifier.size(38.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Default.Tune,
+                                                contentDescription = null,
+                                                tint = CyanPrimary,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = "Control Panel",
+                                        color = Color.White,
+                                        fontFamily = DisplayFontFamily,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 18.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
 
                                 var closeFocused by remember { mutableStateOf(false) }
                                 Surface(
                                     shape = CircleShape,
-                                    color = if (closeFocused) Color.White else Color(0xFF151B2B),
+                                    color = if (closeFocused) Color.White else Color(0xFF222534),
                                     border = BorderStroke(
                                         width = if (closeFocused) 2.dp else 1.dp,
-                                        color = if (closeFocused) Color.White else Color.White.copy(alpha = 0.10f)
+                                        color = if (closeFocused) Color.White else Color(0x38FFFFFF)
                                     ),
                                     modifier = Modifier
                                         .size(34.dp)
@@ -8143,34 +8219,34 @@ private fun TvPowerHubDialog(
                                         Icon(
                                             imageVector = Icons.Default.Close,
                                             contentDescription = "Close Control Panel",
-                                            tint = if (closeFocused) Color(0xFF080B13) else Color(0xFFCBD5E1),
+                                            tint = if (closeFocused) Color(0xFF12131A) else Color(0xFFE4E1E9),
                                             modifier = Modifier.size(16.dp)
                                         )
                                     }
                                 }
                             }
 
-                            HorizontalDivider(color = Color.White.copy(alpha = 0.06f))
+                            HorizontalDivider(color = Color(0x22FFFFFF))
 
-                            // Clean Pill Navigation Tabs (No noisy subtext)
+                            // M3 Tonal Pill Navigation Tabs
                             Column(
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 ControlPanelTab.entries.forEach { tab ->
                                     var tabFocused by remember { mutableStateOf(false) }
                                     val isSelected = selectedTab == tab
                                     Surface(
-                                        shape = RoundedCornerShape(13.dp),
+                                        shape = RoundedCornerShape(16.dp),
                                         color = when {
                                             tabFocused -> Color.White
-                                            isSelected -> Color.White.copy(alpha = 0.08f)
+                                            isSelected -> tab.accent.copy(alpha = 0.16f)
                                             else -> Color.Transparent
                                         },
-                                        border = if (tabFocused) {
-                                            BorderStroke(2.dp, Color.White)
-                                        } else {
-                                            null
+                                        border = when {
+                                            tabFocused -> BorderStroke(2.dp, Color.White)
+                                            isSelected -> BorderStroke(1.dp, tab.accent.copy(alpha = 0.45f))
+                                            else -> null
                                         },
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -8191,37 +8267,36 @@ private fun TvPowerHubDialog(
                                                 .fillMaxSize()
                                                 .padding(horizontal = 12.dp),
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                            horizontalArrangement = Arrangement.spacedBy(11.dp)
                                         ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .width(3.dp)
-                                                    .height(20.dp)
-                                                    .clip(CircleShape)
-                                                    .background(
-                                                        when {
-                                                            tabFocused -> Color(0xFF080B13)
-                                                            isSelected -> tab.accent
-                                                            else -> Color.Transparent
-                                                        }
-                                                    )
-                                            )
-                                            Icon(
-                                                imageVector = tab.icon,
-                                                contentDescription = null,
-                                                tint = when {
-                                                    tabFocused -> Color(0xFF080B13)
-                                                    isSelected -> tab.accent
-                                                    else -> Color(0xFF64748B)
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = when {
+                                                    tabFocused -> Color(0xFF12131A).copy(alpha = 0.10f)
+                                                    isSelected -> tab.accent.copy(alpha = 0.22f)
+                                                    else -> Color(0xFF222534)
                                                 },
-                                                modifier = Modifier.size(19.dp)
-                                            )
+                                                modifier = Modifier.size(30.dp)
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Icon(
+                                                        imageVector = tab.icon,
+                                                        contentDescription = null,
+                                                        tint = when {
+                                                            tabFocused -> Color(0xFF12131A)
+                                                            isSelected -> tab.accent
+                                                            else -> Color(0xFFA0A5BA)
+                                                        },
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                }
+                                            }
                                             Text(
                                                 text = tab.title,
                                                 color = when {
-                                                    tabFocused -> Color(0xFF080B13)
+                                                    tabFocused -> Color(0xFF12131A)
                                                     isSelected -> Color.White
-                                                    else -> Color(0xFF94A3B8)
+                                                    else -> Color(0xFFB4B9CE)
                                                 },
                                                 fontFamily = BodyFontFamily,
                                                 fontWeight = if (isSelected || tabFocused) FontWeight.Bold else FontWeight.Medium,
@@ -8239,7 +8314,7 @@ private fun TvPowerHubDialog(
                         // Quiet Footer Version Stamp
                         Text(
                             text = "RNA. TV  v${com.frostysys.BuildConfig.VERSION_NAME}",
-                            color = Color(0xFF475569),
+                            color = Color(0xFF7B829C),
                             fontFamily = MonoFontFamily,
                             fontSize = 11.sp,
                             modifier = Modifier.padding(horizontal = 8.dp)
@@ -8251,39 +8326,48 @@ private fun TvPowerHubDialog(
                         modifier = Modifier
                             .width(1.dp)
                             .fillMaxHeight()
-                            .background(Color.White.copy(alpha = 0.07f))
+                            .background(Color(0x22FFFFFF))
                     )
 
-                    // RIGHT CONTENT PANE (Spacious, Clean, Modern)
+                    // RIGHT CONTENT PANE (Unified M3 Surface Aesthetic)
                     Column(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
-                            .padding(horizontal = 30.dp, vertical = 22.dp)
+                            .padding(horizontal = 28.dp, vertical = 22.dp)
                     ) {
-                        // Minimal Section Title Header
+                        // Section Title Header with Proper M3 Circular SVG Icon Badge
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(9.dp)
-                                    .clip(CircleShape)
-                                    .background(selectedTab.accent)
-                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = selectedTab.accent.copy(alpha = 0.18f),
+                                border = BorderStroke(1.dp, selectedTab.accent.copy(alpha = 0.40f)),
+                                modifier = Modifier.size(38.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = selectedTab.icon,
+                                        contentDescription = null,
+                                        tint = selectedTab.accent,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
                             Text(
                                 text = selectedTab.title,
                                 color = Color.White,
                                 fontFamily = DisplayFontFamily,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 21.sp
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 22.sp
                             )
                         }
 
                         Spacer(modifier = Modifier.height(14.dp))
-                        HorizontalDivider(color = Color.White.copy(alpha = 0.06f))
+                        HorizontalDivider(color = Color(0x20FFFFFF))
                         Spacer(modifier = Modifier.height(16.dp))
 
                         // Animated Tab Body
@@ -9944,14 +10028,18 @@ private fun ExpressiveToggleTile(
         label = "expressive_toggle_scale"
     )
     Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = if (focused) Color.White else Color(0xFF121726),
+        shape = RoundedCornerShape(18.dp),
+        color = if (focused) Color.White else Color(0xFF1E2130),
         border = BorderStroke(
             width = if (focused) 2.dp else 1.dp,
-            color = if (focused) Color.White else Color.White.copy(alpha = 0.07f)
+            color = when {
+                focused -> Color.White
+                checked -> accentColor.copy(alpha = 0.35f)
+                else -> Color(0x28FFFFFF)
+            }
         ),
         modifier = modifier
-            .height(62.dp)
+            .height(64.dp)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
@@ -9971,19 +10059,31 @@ private fun ExpressiveToggleTile(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.weight(1f)
             ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = when {
-                        focused -> Color(0xFF080B13)
-                        checked -> accentColor
-                        else -> Color(0xFF64748B)
+                Surface(
+                    shape = CircleShape,
+                    color = when {
+                        focused -> Color(0xFF12131A).copy(alpha = 0.10f)
+                        checked -> accentColor.copy(alpha = 0.18f)
+                        else -> Color(0xFF282C3E)
                     },
-                    modifier = Modifier.size(20.dp)
-                )
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = when {
+                                focused -> Color(0xFF12131A)
+                                checked -> accentColor
+                                else -> Color(0xFF9EA4BA)
+                            },
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                }
                 Text(
                     text = title,
-                    color = if (focused) Color(0xFF080B13) else Color.White,
+                    color = if (focused) Color(0xFF12131A) else Color.White,
                     fontFamily = BodyFontFamily,
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 14.sp,
@@ -10011,9 +10111,9 @@ private fun ExpressiveToggleTile(
                     onCheckedChange = null,
                     colors = SwitchDefaults.colors(
                         checkedThumbColor = Color.White,
-                        checkedTrackColor = if (focused) Color(0xFF080B13) else accentColor,
-                        uncheckedThumbColor = Color(0xFF94A3B8),
-                        uncheckedTrackColor = if (focused) Color(0xFFE2E8F0) else Color(0xFF1F273B),
+                        checkedTrackColor = if (focused) Color(0xFF12131A) else accentColor,
+                        uncheckedThumbColor = Color(0xFF9EA4BA),
+                        uncheckedTrackColor = if (focused) Color(0xFFE2E8F0) else Color(0xFF2A2E40),
                         uncheckedBorderColor = Color.Transparent
                     )
                 )
@@ -10037,11 +10137,11 @@ private fun ExpressiveFunctionCard(
         label = "expressive_fn_scale"
     )
     Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = if (focused) Color.White else Color(0xFF121726),
+        shape = RoundedCornerShape(18.dp),
+        color = if (focused) Color.White else Color(0xFF1E2130),
         border = BorderStroke(
             width = if (focused) 2.dp else 1.dp,
-            color = if (focused) Color.White else Color.White.copy(alpha = 0.07f)
+            color = if (focused) Color.White else Color(0x28FFFFFF)
         ),
         modifier = modifier
             .fillMaxWidth()
@@ -10061,22 +10161,22 @@ private fun ExpressiveFunctionCard(
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Surface(
-                shape = RoundedCornerShape(11.dp),
-                color = if (focused) Color(0xFF080B13).copy(alpha = 0.08f) else accentColor.copy(alpha = 0.14f),
+                shape = CircleShape,
+                color = if (focused) Color(0xFF12131A).copy(alpha = 0.10f) else accentColor.copy(alpha = 0.18f),
                 modifier = Modifier.size(38.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = icon,
                         contentDescription = null,
-                        tint = if (focused) Color(0xFF080B13) else accentColor,
+                        tint = if (focused) Color(0xFF12131A) else accentColor,
                         modifier = Modifier.size(20.dp)
                     )
                 }
             }
             Text(
                 text = title,
-                color = if (focused) Color(0xFF080B13) else Color.White,
+                color = if (focused) Color(0xFF12131A) else Color.White,
                 fontFamily = BodyFontFamily,
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 13.5.sp,
@@ -10087,7 +10187,7 @@ private fun ExpressiveFunctionCard(
             Icon(
                 imageVector = Icons.Default.ChevronRight,
                 contentDescription = null,
-                tint = if (focused) Color(0xFF080B13) else Color(0xFF475569),
+                tint = if (focused) Color(0xFF12131A) else Color(0xFF7B829C),
                 modifier = Modifier.size(18.dp)
             )
         }

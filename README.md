@@ -283,39 +283,50 @@ Include screenshots, a recording, device model, Android version, and reproductio
 ```text
 rnatv/
 ├── app/
-│   ├── metadata/                  # Store metadata and listing assets
+│   ├── metadata/                       # Store metadata and listing assets
+│   ├── RELEASE_NOTES_v*.md             # Release notes per version
 │   ├── src/
 │   │   ├── main/
-│   │   │   ├── assets/            # Bundled application assets
-│   │   │   ├── java/com/example/  # Activities, services, UI, data, and utilities
-│   │   │   ├── res/               # Android resources, icons, themes, and banners
+│   │   │   ├── assets/                 # Bundled wallpapers, avatars, and web assets
+│   │   │   ├── java/com/frosty-sys/
+│   │   │   │   ├── data/               # Room database, DAOs, entities, and repositories
+│   │   │   │   ├── ui/
+│   │   │   │   │   ├── tabs/           # Mobile companion, Phone Controller, and Mobile Tools
+│   │   │   │   │   ├── theme/          # Material 3 theming, colors, and custom fonts
+│   │   │   │   │   ├── tv/             # Launcher, Ultra Lite UI, Browser, AI Router/Agent, ADB, File Explorer
+│   │   │   │   │   └── wizard/         # App Creation Wizard & Logo Builder
+│   │   │   │   ├── util/               # Package engine, shortcuts, Watch Next, starter apps
+│   │   │   │   └── *.kt                # Activities, Accessibility, IME, Media & Overlay services
+│   │   │   ├── res/                    # Android resources, icons, themes, and TV banners
 │   │   │   └── AndroidManifest.xml
-│   │   ├── test/java/             # Local JVM and Robolectric tests
-│   │   └── androidTest/java/      # Instrumented Android tests
-│   └── build.gradle.kts           # App module configuration
-├── assets/                        # Repository-level badges and release assets
-├── fastlane/                      # Android store and release metadata
-├── gradle/                        # Gradle wrapper and version catalog
-├── public/                        # Public web assets
-├── build.gradle.kts               # Project-level Gradle configuration
-├── settings.gradle.kts            # Gradle modules
+│   │   ├── test/java/                  # Local JVM and Robolectric tests
+│   │   └── androidTest/java/           # Instrumented Android tests
+│   └── build.gradle.kts                # App module configuration
+├── assets/                             # Repository-level badges and screenshots
+├── fastlane/                           # F-Droid / store metadata and per-version changelogs
+├── gradle/                             # Gradle wrapper and version catalog
+├── public/                             # Public web assets
+├── AI_SYSTEM.md                        # Deep-dive AI Router, Free APIs & Autonomous Agent docs
+├── build.gradle.kts                    # Project-level Gradle configuration
+├── settings.gradle.kts                 # Gradle modules
 ├── CONTRIBUTING.md
 ├── LICENSE
 └── README.md
-
 ```
 
-Main source areas:
+Main source areas (`app/src/main/java/com/frosty-sys/`):
 
-* `MainActivity.kt` — primary launcher activity
-* `RnaAiActivity.kt` — AI assistant UI
-* `WebContainerActivity.kt` — web browser and website-container behavior
-* `RnaHomeInterceptorService.kt` — Home and Back interception
-* `RnaTvKeyboardActivity.kt` / `RnaTvInputMethodService.kt` — TV keyboard support
-* `PackageInstallerActivity.kt` / update receivers — release installation and update handling
-* `data/` — databases, entities, repositories, and application data
-* `ui/` — launcher, tabs, themes, TV screens, browser UI, and Compose components
-* `util/` — package, app, shortcut, and helper utilities
+* `MainActivity.kt` — primary TV launcher & mobile companion entry activity
+* `RnaAiActivity.kt` / `RnaAssistantOverlayActivity.kt` — full-screen RNA. AI app & global voice/agent overlay
+* `WebContainerActivity.kt` — standalone web-app container & fullscreen web runtime
+* `RnaHomeInterceptorService.kt` — Accessibility Home/Back interception, button remapping, usage tracking, and screenshot capture
+* `RnaTvKeyboardActivity.kt` / `RnaTvInputMethodService.kt` — D-Pad TV keyboard & system IME
+* `RnaAdbToolsActivity.kt` / `RnaFileExplorerActivity.kt` / `RnaScreenRecorderManager.kt` — ADB tools, File Explorer, and MediaProjection screen recording
+* `PackageInstallerActivity.kt` / `RnaBootAndUpdateReceiver.kt` — release installation, boot handling, and scheduled triggers
+* `data/` — Room database (`RnaDatabase.kt`), entities, DAOs, and repositories
+* `ui/tv/` — `GoogleTvLauncherScreen.kt`, `UltraLiteTvUi.kt`, `UltraLiteAppScreens.kt`, `TvBrowserTab.kt`, `RnaFreeAiRouter.kt`, `RnaAutonomousAgent.kt`, `RnaAiToolsEngine.kt`, `TvParentalControlsEngine.kt`, `TvBackupRestoreEngine.kt`, `TvScreenTimeAndDisplay.kt`, and more (see [AI_SYSTEM.md](AI_SYSTEM.md) for the full AI architecture)
+* `ui/tabs/` — Phone Controller, Mobile Tools, and mobile companion screens
+* `util/` — `.rna` package engine, shortcut helpers, starter apps, and Watch Next integration
 
 ---
 

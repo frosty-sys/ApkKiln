@@ -25,6 +25,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.collectAsState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.animation.AnimatedVisibility
@@ -2905,11 +2906,15 @@ fun TvBrowserTab(
         }
 
         val webFieldFocusRequester = remember { FocusRequester() }
+        val webSubmitBtnFocusRequester = remember { FocusRequester() }
         val rnaDefaultIme = isRnaKeyboardDefaultIme(context)
+        var showWebRnaKeyboard by remember { mutableStateOf(rnaDefaultIme) }
 
         Dialog(
             onDismissRequest = {
                 keyboardController?.hide()
+                com.frostysys.RnaTvInputMethodService.instance?.forceHideKeyboard()
+                showWebRnaKeyboard = false
                 showWebTextFieldInputModal = false
                 focusWebCanvasSafely()
             },
@@ -2918,6 +2923,24 @@ fun TvBrowserTab(
             EnableSystemKeyboardInDialog()
             val dialogView = LocalView.current
             val dialogKeyboardController = LocalSoftwareKeyboardController.current
+            val dialogFocusManager = LocalFocusManager.current
+
+            fun submitWebFieldAndClose() {
+                syncWebFieldText(activeWebFieldText, submitForm = true)
+                dialogKeyboardController?.hide()
+                com.frostysys.RnaTvInputMethodService.instance?.forceHideKeyboard()
+                showWebRnaKeyboard = false
+                showWebTextFieldInputModal = false
+                focusWebCanvasSafely()
+            }
+
+            fun cancelWebFieldAndClose() {
+                dialogKeyboardController?.hide()
+                com.frostysys.RnaTvInputMethodService.instance?.forceHideKeyboard()
+                showWebRnaKeyboard = false
+                showWebTextFieldInputModal = false
+                focusWebCanvasSafely()
+            }
 
             LaunchedEffect(showWebTextFieldInputModal, rnaDefaultIme) {
                 if (showWebTextFieldInputModal && !rnaDefaultIme) {
@@ -2961,7 +2984,15 @@ fun TvBrowserTab(
                                 activeWebFieldText = updated
                                 syncWebFieldText(updated, submitForm = false)
                             },
+                            readOnly = rnaDefaultIme,
                             singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(
+                                onDone = { submitWebFieldAndClose() },
+                                onGo = { submitWebFieldAndClose() },
+                                onSearch = { submitWebFieldAndClose() },
+                                onSend = { submitWebFieldAndClose() }
+                            ),
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedBorderColor = CyanPrimary,
                                 unfocusedBorderColor = Color(0x55FFFFFF),
@@ -2976,32 +3007,29 @@ fun TvBrowserTab(
                                     view = dialogView,
                                     focusRequester = webFieldFocusRequester,
                                     keyboardController = dialogKeyboardController,
-                                    onOpenRnaKeyboard = {}
+                                    onOpenRnaKeyboard = { showWebRnaKeyboard = true },
+                                    onSubmit = { submitWebFieldAndClose() },
+                                    onEscapeDown = { webSubmitBtnFocusRequester.safeRequestFocus() },
+                                    onBackDismiss = { cancelWebFieldAndClose() },
+                                    isReadOnly = rnaDefaultIme,
+                                    focusManager = dialogFocusManager
                                 )
                         )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.End
                         ) {
-                            OutlinedButton(onClick = {
-                                dialogKeyboardController?.hide()
-                                showWebTextFieldInputModal = false
-                                focusWebCanvasSafely()
-                            }) {
+                            OutlinedButton(onClick = { cancelWebFieldAndClose() }) {
                                 Text("Cancel", color = Color.White)
                             }
                             Spacer(modifier = Modifier.width(10.dp))
                             Button(
-                                onClick = {
-                                    syncWebFieldText(activeWebFieldText, submitForm = true)
-                                    dialogKeyboardController?.hide()
-                                    showWebTextFieldInputModal = false
-                                    focusWebCanvasSafely()
-                                },
+                                onClick = { submitWebFieldAndClose() },
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = CyanPrimary,
                                     contentColor = Color(0xFF12131A)
-                                )
+                                ),
+                                modifier = Modifier.focusRequester(webSubmitBtnFocusRequester)
                             ) {
                                 Text("Submit", fontWeight = FontWeight.Bold)
                             }
@@ -3011,7 +3039,7 @@ fun TvBrowserTab(
 
                 if (rnaDefaultIme) {
                     RnaTvKeyboardOverlay(
-                        visible = true,
+                        visible = showWebRnaKeyboard,
                         currentText = activeWebFieldText,
                         fieldHint = activeWebFieldLabel.take(48),
                         showTextPreviewBar = true,
@@ -3029,16 +3057,10 @@ fun TvBrowserTab(
                                 syncWebFieldText(activeWebFieldText, submitForm = false)
                             }
                         },
-                        onSearchOrSubmit = {
-                            syncWebFieldText(activeWebFieldText, submitForm = true)
-                            dialogKeyboardController?.hide()
-                            showWebTextFieldInputModal = false
-                            focusWebCanvasSafely()
-                        },
+                        onSearchOrSubmit = { submitWebFieldAndClose() },
                         onDismiss = {
-                            dialogKeyboardController?.hide()
-                            showWebTextFieldInputModal = false
-                            focusWebCanvasSafely()
+                            showWebRnaKeyboard = false
+                            webSubmitBtnFocusRequester.safeRequestFocus()
                         }
                     )
                 }
@@ -3050,15 +3072,51 @@ fun TvBrowserTab(
     if (showUrlInputDialog) {
         var typed by remember(currentUrl) { mutableStateOf(currentUrl) }
         val urlFieldFocusRequester = remember { FocusRequester() }
+        val goBtnFocusRequester = remember { FocusRequester() }
+        val firstChipFocusRequester = remember { FocusRequester() }
+        val firstQuickSiteFocusRequester = remember { FocusRequester() }
         val rnaDefaultIme = isRnaKeyboardDefaultIme(context)
+        var showUrlRnaKeyboard by remember { mutableStateOf(rnaDefaultIme) }
 
         Dialog(
-            onDismissRequest = { showUrlInputDialog = false },
+            onDismissRequest = {
+                showUrlRnaKeyboard = false
+                com.frostysys.RnaTvInputMethodService.instance?.forceHideKeyboard()
+                showUrlInputDialog = false
+                focusWebCanvasSafely()
+            },
             properties = DialogProperties(usePlatformDefaultWidth = false)
         ) {
             EnableSystemKeyboardInDialog()
             val dialogView = LocalView.current
             val dialogKeyboardController = LocalSoftwareKeyboardController.current
+            val dialogFocusManager = LocalFocusManager.current
+
+            fun submitTypedUrlOrSearch() {
+                dialogKeyboardController?.hide()
+                com.frostysys.RnaTvInputMethodService.instance?.forceHideKeyboard()
+                showUrlRnaKeyboard = false
+                val t = typed.trim()
+                if (t.isNotEmpty()) {
+                    val resolved = when {
+                        t.startsWith("http://") || t.startsWith("https://") -> t
+                        t.contains(".") && !t.contains(" ") -> "https://$t"
+                        else -> "https://www.google.com/search?q=${Uri.encode(t)}"
+                    }
+                    currentUrl = resolved
+                    webViewRef?.loadUrl(resolved)
+                }
+                showUrlInputDialog = false
+                focusWebCanvasSafely()
+            }
+
+            fun dismissUrlDialogSafely() {
+                dialogKeyboardController?.hide()
+                com.frostysys.RnaTvInputMethodService.instance?.forceHideKeyboard()
+                showUrlRnaKeyboard = false
+                showUrlInputDialog = false
+                focusWebCanvasSafely()
+            }
 
             LaunchedEffect(showUrlInputDialog, rnaDefaultIme) {
                 if (showUrlInputDialog && !rnaDefaultIme) {
@@ -3103,13 +3161,14 @@ fun TvBrowserTab(
                                 fontSize = 15.sp
                             )
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                listOf("https://", "www.", ".com", ".org", "Clear").forEach { token ->
+                                listOf("https://", "www.", ".com", ".org", "Clear").forEachIndexed { idx, token ->
                                     var chipFocused by remember { mutableStateOf(false) }
                                     Surface(
                                         shape = RoundedCornerShape(8.dp),
                                         color = if (chipFocused) Color.White else Color(0xFF282A37),
                                         border = BorderStroke(1.dp, if (chipFocused) CyanPrimary else Color(0x33FFFFFF)),
                                         modifier = Modifier
+                                            .then(if (idx == 0) Modifier.focusRequester(firstChipFocusRequester) else Modifier)
                                             .onFocusChanged { chipFocused = it.isFocused }
                                             .clickable {
                                                 if (token == "Clear") typed = "" else typed += token
@@ -3136,8 +3195,16 @@ fun TvBrowserTab(
                             OutlinedTextField(
                                 value = typed,
                                 onValueChange = { typed = it },
+                                readOnly = rnaDefaultIme,
                                 singleLine = true,
                                 placeholder = { Text("Search Google or type URL...") },
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                                keyboardActions = KeyboardActions(
+                                    onGo = { submitTypedUrlOrSearch() },
+                                    onSearch = { submitTypedUrlOrSearch() },
+                                    onDone = { submitTypedUrlOrSearch() },
+                                    onSend = { submitTypedUrlOrSearch() }
+                                ),
                                 colors = OutlinedTextFieldDefaults.colors(
                                     focusedBorderColor = CyanPrimary,
                                     unfocusedBorderColor = Color(0x55FFFFFF),
@@ -3152,28 +3219,23 @@ fun TvBrowserTab(
                                         view = dialogView,
                                         focusRequester = urlFieldFocusRequester,
                                         keyboardController = dialogKeyboardController,
-                                        onOpenRnaKeyboard = {}
+                                        onOpenRnaKeyboard = { showUrlRnaKeyboard = true },
+                                        onSubmit = { submitTypedUrlOrSearch() },
+                                        onEscapeUp = { firstChipFocusRequester.safeRequestFocus() },
+                                        onEscapeDown = { firstQuickSiteFocusRequester.safeRequestFocus() },
+                                        onEscapeRight = { goBtnFocusRequester.safeRequestFocus() },
+                                        onBackDismiss = { dismissUrlDialogSafely() },
+                                        isReadOnly = rnaDefaultIme,
+                                        focusManager = dialogFocusManager
                                     )
                             )
                             Button(
-                                onClick = {
-                                    val t = typed.trim()
-                                    if (t.isNotEmpty()) {
-                                        val resolved = when {
-                                            t.startsWith("http://") || t.startsWith("https://") -> t
-                                            t.contains(".") && !t.contains(" ") -> "https://$t"
-                                            else -> "https://www.google.com/search?q=${Uri.encode(t)}"
-                                        }
-                                        currentUrl = resolved
-                                        webViewRef?.loadUrl(resolved)
-                                    }
-                                    showUrlInputDialog = false
-                                    focusWebCanvasSafely()
-                                },
+                                onClick = { submitTypedUrlOrSearch() },
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = CyanPrimary,
                                     contentColor = Color(0xFF12131A)
-                                )
+                                ),
+                                modifier = Modifier.focusRequester(goBtnFocusRequester)
                             ) {
                                 Text("Go", fontWeight = FontWeight.ExtraBold)
                             }
@@ -3190,14 +3252,19 @@ fun TvBrowserTab(
                                 "GitHub" to "https://github.com",
                                 "Wallpapers" to "https://www.google.com/search?tbm=isch&q=uhd+tv+wallpaper"
                             )
-                            items(quickSites) { (label, siteUrl) ->
+                            items(quickSites.indices.toList()) { idx ->
+                                val (label, siteUrl) = quickSites[idx]
                                 var siteFocused by remember { mutableStateOf(false) }
                                 Surface(
                                     shape = RoundedCornerShape(10.dp),
                                     color = if (siteFocused) CyanPrimary else Color(0xFF252838),
                                     modifier = Modifier
+                                        .then(if (idx == 0) Modifier.focusRequester(firstQuickSiteFocusRequester) else Modifier)
                                         .onFocusChanged { siteFocused = it.isFocused }
                                         .clickable {
+                                            dialogKeyboardController?.hide()
+                                            com.frostysys.RnaTvInputMethodService.instance?.forceHideKeyboard()
+                                            showUrlRnaKeyboard = false
                                             currentUrl = siteUrl
                                             webViewRef?.loadUrl(siteUrl)
                                             showUrlInputDialog = false
@@ -3220,30 +3287,17 @@ fun TvBrowserTab(
 
                 if (rnaDefaultIme) {
                     RnaTvKeyboardOverlay(
-                        visible = true,
+                        visible = showUrlRnaKeyboard,
                         currentText = typed,
                         fieldHint = "Search Google or type URL...",
                         showTextPreviewBar = true,
                         onTextChange = { typed = it },
                         onCommitChar = { typed += it },
                         onBackspace = { if (typed.isNotEmpty()) typed = typed.dropLast(1) },
-                        onSearchOrSubmit = {
-                            val t = typed.trim()
-                            if (t.isNotEmpty()) {
-                                val resolved = when {
-                                    t.startsWith("http://") || t.startsWith("https://") -> t
-                                    t.contains(".") && !t.contains(" ") -> "https://$t"
-                                    else -> "https://www.google.com/search?q=${Uri.encode(t)}"
-                                }
-                                currentUrl = resolved
-                                webViewRef?.loadUrl(resolved)
-                            }
-                            showUrlInputDialog = false
-                            focusWebCanvasSafely()
-                        },
+                        onSearchOrSubmit = { submitTypedUrlOrSearch() },
                         onDismiss = {
-                            showUrlInputDialog = false
-                            focusWebCanvasSafely()
+                            showUrlRnaKeyboard = false
+                            goBtnFocusRequester.safeRequestFocus()
                         }
                     )
                 }

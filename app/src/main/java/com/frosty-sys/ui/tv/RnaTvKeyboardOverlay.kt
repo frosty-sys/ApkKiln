@@ -44,6 +44,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -309,51 +311,134 @@ fun openDeviceDefaultKeyboard(
     }
 
     triggerImm()
-    view?.postDelayed({
-        try {
-            focusRequester?.requestFocus()
-            keyboardController?.show()
-        } catch (_: Exception) {}
-        triggerImm()
-    }, 65L)
 }
 
 /**
  * Attaches to an `OutlinedTextField` on Android TV without wrapping it in `.clickable`
- * (which would intercept D-Pad OK before BasicTextField can open Gboard).
- * - If RNA Keyboard is the active system default IME, pressing D-Pad OK opens the RNA Keyboard.
- * - If RNA Keyboard is NOT the system default IME, pressing D-Pad OK NEVER opens RNA Keyboard
- *   and instead opens the system default keyboard (e.g. Gboard).
+ * (which would intercept D-Pad OK before BasicTextField can open Gboard/Leanback Keyboard).
+ * - Separates D-Pad OK (`KEYCODE_DPAD_CENTER`/`BUTTON_A`) from Enter/Search (`KEYCODE_ENTER`/`NUMPAD_ENTER`/`SEARCH`)
+ *   so pressing Enter/Search from any system keyboard (Leanback, Gboard, physical keyboard) submits cleanly
+ *   instead of reopening the keyboard and trapping focus.
+ * - Allows deterministic D-Pad Up / Down / Right / Back escape out of text fields on Android 11 TV devices.
  */
 fun Modifier.tvKeyboardFieldTrigger(
     context: Context,
     view: android.view.View?,
     focusRequester: FocusRequester?,
     keyboardController: androidx.compose.ui.platform.SoftwareKeyboardController?,
-    onOpenRnaKeyboard: () -> Unit
+    onOpenRnaKeyboard: () -> Unit,
+    onSubmit: (() -> Unit)? = null,
+    onEscapeUp: (() -> Unit)? = null,
+    onEscapeDown: (() -> Unit)? = null,
+    onEscapeRight: (() -> Unit)? = null,
+    onBackDismiss: (() -> Unit)? = null,
+    isReadOnly: Boolean = false,
+    focusManager: FocusManager? = null
 ): Modifier = this.onPreviewKeyEvent { event ->
     val code = event.nativeKeyEvent.keyCode
-    val isOkKey = code == KeyEvent.KEYCODE_DPAD_CENTER ||
-        code == KeyEvent.KEYCODE_ENTER ||
-        code == KeyEvent.KEYCODE_NUMPAD_ENTER ||
-        code == KeyEvent.KEYCODE_BUTTON_A
-    if (!isOkKey) return@onPreviewKeyEvent false
 
-    if (isRnaKeyboardDefaultIme(context)) {
-        if (event.type == KeyEventType.KeyUp) {
-            onOpenRnaKeyboard()
+    fun hideSoftInputNow() {
+        try {
+            keyboardController?.hide()
+        } catch (_: Exception) {}
+        try {
+            val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager
+            if (view != null) {
+                imm?.hideSoftInputFromWindow(view.windowToken, 0)
+            }
+        } catch (_: Exception) {}
+        com.frostysys.RnaTvInputMethodService.instance?.forceHideKeyboard()
+    }
+
+    when (code) {
+        KeyEvent.KEYCODE_ENTER,
+        KeyEvent.KEYCODE_NUMPAD_ENTER,
+        KeyEvent.KEYCODE_SEARCH -> {
+            if (onSubmit != null) {
+                if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) {
+                    hideSoftInputNow()
+                    onSubmit()
+                }
+                return@onPreviewKeyEvent true
+            }
+            return@onPreviewKeyEvent false
         }
-        true
-    } else {
-        if (event.type == KeyEventType.KeyUp) {
-            openDeviceDefaultKeyboard(
-                context = context,
-                view = view,
-                focusRequester = focusRequester,
-                keyboardController = keyboardController
-            )
+
+        KeyEvent.KEYCODE_DPAD_DOWN -> {
+            if (onEscapeDown != null || focusManager != null) {
+                if (event.type == KeyEventType.KeyDown) {
+                    hideSoftInputNow()
+                    if (onEscapeDown != null) {
+                        onEscapeDown()
+                    } else {
+                        focusManager?.moveFocus(FocusDirection.Down)
+                    }
+                }
+                return@onPreviewKeyEvent true
+            }
+            return@onPreviewKeyEvent false
         }
-        false
+
+        KeyEvent.KEYCODE_DPAD_UP -> {
+            if (onEscapeUp != null) {
+                if (event.type == KeyEventType.KeyDown) {
+                    hideSoftInputNow()
+                    onEscapeUp()
+                }
+                return@onPreviewKeyEvent true
+            }
+            return@onPreviewKeyEvent false
+        }
+
+        KeyEvent.KEYCODE_DPAD_RIGHT -> {
+            if (isReadOnly && (onEscapeRight != null || focusManager != null)) {
+                if (event.type == KeyEventType.KeyDown) {
+                    hideSoftInputNow()
+                    if (onEscapeRight != null) {
+                        onEscapeRight()
+                    } else {
+                        focusManager?.moveFocus(FocusDirection.Right)
+                    }
+                }
+                return@onPreviewKeyEvent true
+            }
+            return@onPreviewKeyEvent false
+        }
+
+        KeyEvent.KEYCODE_BACK,
+        KeyEvent.KEYCODE_ESCAPE -> {
+            if (onBackDismiss != null) {
+                if (event.type == KeyEventType.KeyUp) {
+                    hideSoftInputNow()
+                    onBackDismiss()
+                }
+                return@onPreviewKeyEvent true
+            }
+            return@onPreviewKeyEvent false
+        }
+
+        KeyEvent.KEYCODE_DPAD_CENTER,
+        KeyEvent.KEYCODE_BUTTON_A -> {
+            if (isRnaKeyboardDefaultIme(context)) {
+                if (event.type == KeyEventType.KeyUp) {
+                    com.frostysys.RnaTvInputMethodService.instance?.forceHideKeyboard()
+                    onOpenRnaKeyboard()
+                }
+                return@onPreviewKeyEvent true
+            } else {
+                if (event.type == KeyEventType.KeyUp) {
+                    openDeviceDefaultKeyboard(
+                        context = context,
+                        view = view,
+                        focusRequester = focusRequester,
+                        keyboardController = keyboardController
+                    )
+                }
+                return@onPreviewKeyEvent false
+            }
+        }
+
+        else -> return@onPreviewKeyEvent false
     }
 }
 
@@ -437,6 +522,7 @@ fun RnaTvKeyboardOverlay(
 
         LaunchedEffect(visible) {
             if (visible) {
+                com.frostysys.RnaTvInputMethodService.instance?.forceHideKeyboard()
                 com.frostysys.RnaTvKeyboardBridge.openForInAppField(
                     context = context,
                     initialText = latestText,
@@ -957,14 +1043,16 @@ fun RnaTvKeyboardOverlay(
         return false
     }
 
-    DisposableEffect(visible) {
-        if (visible) {
+    DisposableEffect(visible, isHostedInImeService) {
+        if (visible && isHostedInImeService) {
             RnaTvKeyboardDpadController.onKeyEventCallback = { code, act, rep ->
                 handleGridKeyEvent(code, act, rep)
             }
         }
         onDispose {
-            RnaTvKeyboardDpadController.onKeyEventCallback = null
+            if (isHostedInImeService) {
+                RnaTvKeyboardDpadController.onKeyEventCallback = null
+            }
         }
     }
 

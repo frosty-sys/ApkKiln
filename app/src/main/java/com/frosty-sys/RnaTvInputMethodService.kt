@@ -127,16 +127,31 @@ class RnaTvInputMethodService : InputMethodService() {
 
     override fun onEvaluateInputViewShown(): Boolean {
         super.onEvaluateInputViewShown()
+        if (RnaTvKeyboardBridge.isActivityOpen) return false
         return isDefaultSystemIme(this)
     }
 
     override fun onShowInputRequested(flags: Int, configChange: Boolean): Boolean {
+        if (RnaTvKeyboardBridge.isActivityOpen) return false
         if (!isDefaultSystemIme(this)) return false
         super.onShowInputRequested(flags, configChange)
         return true
     }
 
+    fun forceHideKeyboard() {
+        isKeyboardVisibleState.value = false
+        try {
+            requestHideSelf(0)
+        } catch (_: Exception) {
+        }
+        try {
+            hideWindow()
+        } catch (_: Exception) {
+        }
+    }
+
     fun requestShowFromAccessibility() {
+        if (RnaTvKeyboardBridge.isActivityOpen) return
         if (!isDefaultSystemIme(this)) return
         try {
             requestShowSelf(InputMethodManager.SHOW_IMPLICIT)
@@ -231,8 +246,8 @@ class RnaTvInputMethodService : InputMethodService() {
         super.onStartInputView(info, restarting)
         activeInstance = this
 
-        if (!isDefaultSystemIme(this)) {
-            requestHideSelf(0)
+        if (RnaTvKeyboardBridge.isActivityOpen || !isDefaultSystemIme(this)) {
+            forceHideKeyboard()
             return
         }
 
@@ -379,10 +394,20 @@ class RnaTvInputMethodService : InputMethodService() {
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
-        if (isInputViewShown && isDefaultSystemIme(this)) {
+        if (!RnaTvKeyboardBridge.isActivityOpen && isInputViewShown && isDefaultSystemIme(this)) {
             when (keyCode) {
                 KeyEvent.KEYCODE_BACK,
-                KeyEvent.KEYCODE_ESCAPE,
+                KeyEvent.KEYCODE_ESCAPE -> {
+                    val handled = RnaTvKeyboardDpadController.dispatchHardwareKey(
+                        keyCode = keyCode,
+                        action = KeyEvent.ACTION_DOWN,
+                        repeatCount = event.repeatCount
+                    )
+                    if (!handled) {
+                        forceHideKeyboard()
+                    }
+                    return true
+                }
                 KeyEvent.KEYCODE_DPAD_UP,
                 KeyEvent.KEYCODE_DPAD_DOWN,
                 KeyEvent.KEYCODE_DPAD_LEFT,
@@ -404,7 +429,7 @@ class RnaTvInputMethodService : InputMethodService() {
     }
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
-        if (isInputViewShown && isDefaultSystemIme(this)) {
+        if (!RnaTvKeyboardBridge.isActivityOpen && isInputViewShown && isDefaultSystemIme(this)) {
             when (keyCode) {
                 KeyEvent.KEYCODE_BACK,
                 KeyEvent.KEYCODE_ESCAPE -> {
@@ -414,7 +439,7 @@ class RnaTvInputMethodService : InputMethodService() {
                         repeatCount = event.repeatCount
                     )
                     if (!handled) {
-                        requestHideSelf(0)
+                        forceHideKeyboard()
                     }
                     return true
                 }

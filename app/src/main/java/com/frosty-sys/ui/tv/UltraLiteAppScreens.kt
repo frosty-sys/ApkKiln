@@ -1,6 +1,7 @@
 package com.frostysys.ui.tv
 
 import android.annotation.SuppressLint
+import android.app.DownloadManager
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
@@ -9,16 +10,23 @@ import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.URLUtil
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -37,6 +45,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -54,8 +63,10 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Android
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Folder
@@ -66,7 +77,9 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.InsertDriveFile
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Mouse
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
@@ -75,16 +88,22 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Smartphone
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material.icons.filled.ZoomIn
+import androidx.compose.material.icons.filled.ZoomOut
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -96,24 +115,32 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.frostysys.WebContainerActivity
 import com.frostysys.ui.theme.AmberAccent
 import com.frostysys.ui.theme.BodyFontFamily
 import com.frostysys.ui.theme.CoralAccent
@@ -126,6 +153,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.util.Locale
 
@@ -266,212 +295,1037 @@ private fun UltraFlatPillBtn(
 }
 
 // =============================================================================
-// 1. ULTRA PERFORMANCE BROWSER TAB (Zero M3 chrome, fast hardware WebView)
+// 1. ULTRA PERFORMANCE BROWSER TAB (Zero M3 chrome, Full Features, Fast WebView)
 // =============================================================================
+
+private const val ULTRA_DESKTOP_UA =
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+private const val ULTRA_MOBILE_UA =
+    "Mozilla/5.0 (Linux; Android 13; TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+
+private fun loadUltraBookmarks(prefs: SharedPreferences, profileKey: String): List<TvBrowserBookmark> {
+    val raw = prefs.getString("bookmarks_$profileKey", null)
+    if (raw.isNullOrBlank()) {
+        return listOf(
+            TvBrowserBookmark("Google", "https://www.google.com"),
+            TvBrowserBookmark("YouTube", "https://www.youtube.com"),
+            TvBrowserBookmark("Wikipedia", "https://www.wikipedia.org"),
+            TvBrowserBookmark("Poki Games", "https://poki.com"),
+            TvBrowserBookmark("Reddit", "https://www.reddit.com"),
+            TvBrowserBookmark("GitHub", "https://github.com")
+        )
+    }
+    return try {
+        val arr = JSONArray(raw)
+        (0 until arr.length()).mapNotNull { i ->
+            val obj = arr.optJSONObject(i) ?: return@mapNotNull null
+            TvBrowserBookmark(
+                title = obj.optString("title", "Site"),
+                url = obj.optString("url", "https://www.google.com")
+            )
+        }
+    } catch (_: Exception) {
+        emptyList()
+    }
+}
+
+private fun saveUltraBookmarks(
+    prefs: SharedPreferences,
+    profileKey: String,
+    bookmarks: List<TvBrowserBookmark>
+) {
+    val arr = JSONArray()
+    bookmarks.forEach { b ->
+        arr.put(
+            JSONObject().apply {
+                put("title", b.title)
+                put("url", b.url)
+            }
+        )
+    }
+    prefs.edit().putString("bookmarks_$profileKey", arr.toString()).apply()
+}
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 internal fun UltraLiteBrowserTab(
     initialUrl: String,
+    activeProfileId: String = "default",
+    isolateProfileWebData: Boolean = false,
     isFullScreen: Boolean,
     onToggleFullScreen: (Boolean) -> Unit,
     launcherTopBarFocusRequester: FocusRequester,
     firstToolbarFocusRequester: FocusRequester,
     onExitToHomeTab: () -> Unit
 ) {
+    val context = LocalContext.current
     val keyboardController = LocalSoftwareKeyboardController.current
+    val controlPrefs = remember {
+        context.getSharedPreferences(WebContainerActivity.PREFS_WEB_CONTROLS, Context.MODE_PRIVATE)
+    }
+    val bookmarkNamespace = if (isolateProfileWebData) "profile_$activeProfileId" else "shared_default"
+    var bookmarks by remember(bookmarkNamespace) {
+        mutableStateOf(loadUltraBookmarks(controlPrefs, bookmarkNamespace))
+    }
+
     val startUrl = remember(initialUrl) {
         initialUrl.trim().ifBlank { "https://www.google.com" }
     }
     var urlInput by remember(startUrl) { mutableStateOf(startUrl) }
     var activeUrl by remember(startUrl) { mutableStateOf(startUrl) }
+    var currentPageTitle by remember { mutableStateOf("RNA Browser") }
     var isLoading by remember { mutableStateOf(false) }
+    var loadProgress by remember { mutableIntStateOf(0) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
 
-    fun navigateTo(raw: String) {
+    // Feature states matching standard RNA Browser
+    var isPrivateMode by remember { mutableStateOf(false) }
+    var isDesktopUa by remember { mutableStateOf(true) }
+    var textZoomPercent by remember { mutableIntStateOf(100) }
+    var isMouseMode by remember { mutableStateOf(false) }
+    var showUrlModal by remember { mutableStateOf(false) }
+    var showBookmarksDialog by remember { mutableStateOf(false) }
+    var showHistoryDialog by remember { mutableStateOf(false) }
+
+    // HTML5 Fullscreen custom video view
+    var customVideoView by remember { mutableStateOf<View?>(null) }
+    var customVideoCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
+
+    // Virtual Mouse cursor state
+    var canvasSize by remember { mutableStateOf(IntSize(1280, 720)) }
+    var cursorX by remember { mutableFloatStateOf(0.5f) }
+    var cursorY by remember { mutableFloatStateOf(0.45f) }
+    val webCanvasFocusRequester = remember { FocusRequester() }
+
+    val isCurrentBookmarked = remember(bookmarks, activeUrl) {
+        bookmarks.any { it.url.equals(activeUrl, ignoreCase = true) }
+    }
+
+    fun resolveUrlOrSearch(raw: String): String {
         val cleaned = raw.trim()
-        if (cleaned.isEmpty()) return
-        val resolved = when {
+        return when {
             cleaned.startsWith("http://", true) || cleaned.startsWith("https://", true) -> cleaned
             cleaned.contains('.') && !cleaned.contains(' ') -> "https://$cleaned"
             else -> "https://www.google.com/search?q=${Uri.encode(cleaned)}"
         }
+    }
+
+    fun navigateTo(raw: String) {
+        val cleaned = raw.trim()
+        if (cleaned.isEmpty()) return
+        val resolved = resolveUrlOrSearch(cleaned)
         urlInput = resolved
         activeUrl = resolved
         webViewRef?.loadUrl(resolved)
         keyboardController?.hide()
+        com.frostysys.RnaTvInputMethodService.instance?.forceHideKeyboard()
     }
 
-    BackHandler {
-        val wv = webViewRef
-        if (wv != null && wv.canGoBack()) {
-            wv.goBack()
-        } else if (isFullScreen) {
-            onToggleFullScreen(false)
-        } else {
-            onExitToHomeTab()
+    fun dispatchMouseClickAtCursor() {
+        val wv = webViewRef ?: return
+        val px = (cursorX * canvasSize.width).coerceIn(1f, (canvasSize.width - 1).coerceAtLeast(1).toFloat())
+        val py = (cursorY * canvasSize.height).coerceIn(1f, (canvasSize.height - 1).coerceAtLeast(1).toFloat())
+        val now = SystemClock.uptimeMillis()
+        val down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, px, py, 0)
+        val up = MotionEvent.obtain(now, now + 35L, MotionEvent.ACTION_UP, px, py, 0)
+        wv.dispatchTouchEvent(down)
+        wv.dispatchTouchEvent(up)
+        down.recycle()
+        up.recycle()
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            val wv = webViewRef
+            if (isPrivateMode) {
+                TvBrowserHistoryStore.wipePrivateSessionData(wv)
+            }
+            runCatching { customVideoCallback?.onCustomViewHidden() }
+            runCatching {
+                wv?.stopLoading()
+                wv?.destroy()
+            }
+            webViewRef = null
         }
     }
 
-    Column(
+    BackHandler {
+        when {
+            customVideoView != null -> {
+                runCatching { customVideoCallback?.onCustomViewHidden() }
+                customVideoView = null
+                customVideoCallback = null
+            }
+            showUrlModal -> showUrlModal = false
+            showBookmarksDialog -> showBookmarksDialog = false
+            showHistoryDialog -> showHistoryDialog = false
+            isMouseMode -> {
+                isMouseMode = false
+                firstToolbarFocusRequester.safeRequestFocus()
+            }
+            webViewRef?.canGoBack() == true -> webViewRef?.goBack()
+            isFullScreen -> onToggleFullScreen(false)
+            else -> {
+                if (isPrivateMode) {
+                    TvBrowserHistoryStore.wipePrivateSessionData(webViewRef)
+                }
+                onExitToHomeTab()
+            }
+        }
+    }
+
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(UltraBg)
             .testTag("ultra_lite_browser_root")
     ) {
-        if (!isFullScreen) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(UltraPanel)
-                    .border(1.dp, UltraBorder)
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
-                    .onPreviewKeyEvent { ev ->
-                        if (ev.type == KeyEventType.KeyDown && ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_UP) {
-                            runCatching { launcherTopBarFocusRequester.requestFocus() }.isSuccess
-                        } else false
-                    },
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                UltraFlatIconBtn(
-                    icon = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Back",
-                    onClick = { webViewRef?.takeIf { it.canGoBack() }?.goBack() },
-                    modifier = Modifier.focusRequester(firstToolbarFocusRequester),
-                    testTag = "ultra_browser_back"
-                )
-                UltraFlatIconBtn(
-                    icon = Icons.AutoMirrored.Filled.ArrowForward,
-                    contentDescription = "Forward",
-                    onClick = { webViewRef?.takeIf { it.canGoForward() }?.goForward() },
-                    testTag = "ultra_browser_forward"
-                )
-                UltraFlatIconBtn(
-                    icon = Icons.Default.Refresh,
-                    contentDescription = "Reload",
-                    onClick = { webViewRef?.reload() },
-                    testTag = "ultra_browser_reload"
-                )
-                UltraFlatIconBtn(
-                    icon = Icons.Default.Home,
-                    contentDescription = "Home",
-                    onClick = { navigateTo("https://www.google.com") },
-                    testTag = "ultra_browser_home"
-                )
-
-                var addrFocused by remember { mutableStateOf(false) }
-                Box(
-                    contentAlignment = Alignment.CenterStart,
+        Column(modifier = Modifier.fillMaxSize()) {
+            if (!isFullScreen && customVideoView == null) {
+                Row(
                     modifier = Modifier
-                        .weight(1f)
-                        .height(40.dp)
-                        .clip(UltraShape)
-                        .background(UltraBg)
-                        .border(
-                            width = if (addrFocused) 2.dp else 1.dp,
-                            color = if (addrFocused) CyanPrimary else UltraBorder,
-                            shape = UltraShape
-                        )
-                        .padding(horizontal = 12.dp)
-                ) {
-                    BasicTextField(
-                        value = urlInput,
-                        onValueChange = { urlInput = it },
-                        singleLine = true,
-                        cursorBrush = SolidColor(CyanPrimary),
-                        textStyle = TextStyle(
-                            color = UltraText,
-                            fontFamily = MonoFontFamily,
-                            fontSize = 13.sp
-                        ),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-                        keyboardActions = KeyboardActions(onGo = { navigateTo(urlInput) }),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .onFocusChanged { addrFocused = it.isFocused }
-                            .testTag("ultra_browser_url_input")
-                    )
-                }
-
-                UltraFlatIconBtn(
-                    icon = Icons.Default.Fullscreen,
-                    contentDescription = "Fullscreen",
-                    onClick = { onToggleFullScreen(true) },
-                    testTag = "ultra_browser_fullscreen"
-                )
-                UltraFlatIconBtn(
-                    icon = Icons.Default.Close,
-                    contentDescription = "Exit Browser",
-                    accent = CoralAccent,
-                    onClick = onExitToHomeTab,
-                    testTag = "ultra_browser_exit"
-                )
-            }
-        }
-
-        if (isLoading) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(2.dp)
-                    .background(CyanPrimary)
-            )
-        }
-
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            AndroidView(
-                factory = { ctx ->
-                    WebView(ctx).apply {
-                        layoutParams = ViewGroup.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.MATCH_PARENT
-                        )
-                        setBackgroundColor(AndroidColor.parseColor("#070A12"))
-                        settings.apply {
-                            javaScriptEnabled = true
-                            domStorageEnabled = true
-                            useWideViewPort = true
-                            loadWithOverviewMode = true
-                            builtInZoomControls = false
-                            displayZoomControls = false
-                            cacheMode = WebSettings.LOAD_DEFAULT
-                            mediaPlaybackRequiresUserGesture = false
-                        }
-                        CookieManager.getInstance().setAcceptCookie(true)
-                        webViewClient = object : WebViewClient() {
-                            override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
-                                isLoading = true
-                                if (!url.isNullOrBlank()) urlInput = url
-                            }
-                            override fun onPageFinished(view: WebView?, url: String?) {
-                                isLoading = false
-                                if (!url.isNullOrBlank()) urlInput = url
-                            }
-                        }
-                        webChromeClient = WebChromeClient()
-                        loadUrl(activeUrl)
-                        webViewRef = this
-                    }
-                },
-                modifier = Modifier.fillMaxSize()
-            )
-
-            if (isFullScreen) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(12.dp)
+                        .fillMaxWidth()
+                        .background(if (isPrivateMode) Color(0xFF171127) else UltraPanel)
+                        .border(1.dp, if (isPrivateMode) VioletSecondary.copy(alpha = 0.5f) else UltraBorder)
+                        .padding(horizontal = 12.dp, vertical = 7.dp)
+                        .onPreviewKeyEvent { ev ->
+                            if (ev.type == KeyEventType.KeyDown) {
+                                when (ev.nativeKeyEvent.keyCode) {
+                                    KeyEvent.KEYCODE_DPAD_UP -> {
+                                        runCatching { launcherTopBarFocusRequester.requestFocus() }.isSuccess
+                                    }
+                                    KeyEvent.KEYCODE_DPAD_DOWN -> {
+                                        if (isMouseMode) {
+                                            webCanvasFocusRequester.safeRequestFocus()
+                                            true
+                                        } else false
+                                    }
+                                    else -> false
+                                }
+                            } else false
+                        },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     UltraFlatIconBtn(
-                        icon = Icons.Default.FullscreenExit,
-                        contentDescription = "Exit Fullscreen",
-                        onClick = { onToggleFullScreen(false) },
-                        testTag = "ultra_browser_exit_fullscreen"
+                        icon = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Back",
+                        onClick = { webViewRef?.takeIf { it.canGoBack() }?.goBack() },
+                        modifier = Modifier.focusRequester(firstToolbarFocusRequester),
+                        testTag = "ultra_browser_back"
+                    )
+                    UltraFlatIconBtn(
+                        icon = Icons.AutoMirrored.Filled.ArrowForward,
+                        contentDescription = "Forward",
+                        onClick = { webViewRef?.takeIf { it.canGoForward() }?.goForward() },
+                        testTag = "ultra_browser_forward"
+                    )
+                    UltraFlatIconBtn(
+                        icon = Icons.Default.Refresh,
+                        contentDescription = "Reload",
+                        onClick = { webViewRef?.reload() },
+                        testTag = "ultra_browser_reload"
+                    )
+                    UltraFlatIconBtn(
+                        icon = Icons.Default.Home,
+                        contentDescription = "Home",
+                        onClick = { navigateTo("https://www.google.com") },
+                        testTag = "ultra_browser_home"
+                    )
+
+                    // Address / Search Pill -> Opens full D-Pad safe URL & Quick Sites Modal
+                    var addrFocused by remember { mutableStateOf(false) }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(40.dp)
+                            .clip(UltraShape)
+                            .background(if (addrFocused) Color.White else UltraBg)
+                            .border(
+                                width = if (addrFocused) 2.dp else 1.dp,
+                                color = when {
+                                    addrFocused -> CyanPrimary
+                                    isPrivateMode -> VioletSecondary
+                                    else -> UltraBorder
+                                },
+                                shape = UltraShape
+                            )
+                            .onFocusChanged { addrFocused = it.isFocused }
+                            .clickable { showUrlModal = true }
+                            .focusable()
+                            .padding(horizontal = 12.dp)
+                            .testTag("ultra_browser_url_input")
+                    ) {
+                        if (isPrivateMode) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(VioletSecondary)
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            ) {
+                                UltraTextLabel(
+                                    text = "PRIVATE",
+                                    color = Color.White,
+                                    fontSize = 9.5f,
+                                    fontWeight = FontWeight.Black,
+                                    useDisplay = true
+                                )
+                            }
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.Language,
+                                contentDescription = null,
+                                tint = if (addrFocused) UltraDarkText else CyanPrimary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                        UltraTextLabel(
+                            text = urlInput.ifBlank { "Search Google or type URL..." },
+                            color = if (addrFocused) UltraDarkText else UltraText,
+                            fontSize = 12.5f,
+                            useMono = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    // Bookmark current page toggle
+                    UltraFlatIconBtn(
+                        icon = if (isCurrentBookmarked) Icons.Default.Star else Icons.Default.StarBorder,
+                        contentDescription = "Bookmark Page",
+                        accent = AmberAccent,
+                        active = isCurrentBookmarked,
+                        onClick = {
+                            val updated = if (isCurrentBookmarked) {
+                                bookmarks.filterNot { it.url.equals(activeUrl, ignoreCase = true) }
+                            } else {
+                                val title = currentPageTitle.ifBlank {
+                                    Uri.parse(activeUrl).host ?: activeUrl
+                                }.take(32)
+                                bookmarks + TvBrowserBookmark(title = title, url = activeUrl)
+                            }
+                            bookmarks = updated
+                            saveUltraBookmarks(controlPrefs, bookmarkNamespace, updated)
+                            Toast.makeText(
+                                context,
+                                if (isCurrentBookmarked) "Removed bookmark" else "Bookmarked",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        },
+                        testTag = "ultra_browser_star_bookmark"
+                    )
+
+                    // Bookmarks List Modal
+                    UltraFlatIconBtn(
+                        icon = Icons.Default.Bookmarks,
+                        contentDescription = "Bookmarks",
+                        accent = AmberAccent,
+                        onClick = { showBookmarksDialog = true },
+                        testTag = "ultra_browser_bookmarks"
+                    )
+
+                    // History Manager
+                    UltraFlatIconBtn(
+                        icon = Icons.Default.History,
+                        contentDescription = "History",
+                        accent = CyanPrimary,
+                        onClick = { showHistoryDialog = true },
+                        testTag = "ultra_browser_history"
+                    )
+
+                    // Private / Incognito Mode
+                    UltraFlatIconBtn(
+                        icon = Icons.Default.VisibilityOff,
+                        contentDescription = "Private Mode",
+                        accent = VioletSecondary,
+                        active = isPrivateMode,
+                        onClick = {
+                            val next = !isPrivateMode
+                            isPrivateMode = next
+                            TvBrowserHistoryStore.applyPrivateModeToWebView(webViewRef, next)
+                            if (!next) {
+                                TvBrowserHistoryStore.wipePrivateSessionData(webViewRef)
+                            }
+                            Toast.makeText(
+                                context,
+                                if (next) "Private Mode ON" else "Private session cleared",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        },
+                        testTag = "ultra_browser_private"
+                    )
+
+                    // Desktop / Mobile UA Toggle
+                    UltraFlatIconBtn(
+                        icon = if (isDesktopUa) Icons.Default.DesktopWindows else Icons.Default.Smartphone,
+                        contentDescription = if (isDesktopUa) "Desktop Mode" else "Mobile Mode",
+                        accent = EmeraldSuccess,
+                        active = isDesktopUa,
+                        onClick = {
+                            val nextDesktop = !isDesktopUa
+                            isDesktopUa = nextDesktop
+                            webViewRef?.let { wv ->
+                                wv.settings.userAgentString = if (nextDesktop) ULTRA_DESKTOP_UA else ULTRA_MOBILE_UA
+                                wv.reload()
+                            }
+                            Toast.makeText(
+                                context,
+                                if (nextDesktop) "Desktop site" else "Mobile site",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        },
+                        testTag = "ultra_browser_ua_toggle"
+                    )
+
+                    // Virtual Mouse Pointer Mode
+                    UltraFlatIconBtn(
+                        icon = Icons.Default.Mouse,
+                        contentDescription = "Virtual Mouse",
+                        accent = CyanPrimary,
+                        active = isMouseMode,
+                        onClick = {
+                            val next = !isMouseMode
+                            isMouseMode = next
+                            if (next) {
+                                webCanvasFocusRequester.safeRequestFocus()
+                            }
+                            Toast.makeText(
+                                context,
+                                if (next) "Mouse Mode ON (Back to exit)" else "D-Pad Mode",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        },
+                        testTag = "ultra_browser_mouse_mode"
+                    )
+
+                    // Zoom Out / Zoom In
+                    UltraFlatIconBtn(
+                        icon = Icons.Default.ZoomOut,
+                        contentDescription = "Zoom Out",
+                        onClick = {
+                            textZoomPercent = (textZoomPercent - 15).coerceIn(70, 175)
+                            webViewRef?.settings?.textZoom = textZoomPercent
+                        },
+                        testTag = "ultra_browser_zoom_out"
+                    )
+                    UltraFlatIconBtn(
+                        icon = Icons.Default.ZoomIn,
+                        contentDescription = "Zoom In",
+                        onClick = {
+                            textZoomPercent = (textZoomPercent + 15).coerceIn(70, 175)
+                            webViewRef?.settings?.textZoom = textZoomPercent
+                        },
+                        testTag = "ultra_browser_zoom_in"
+                    )
+
+                    UltraFlatIconBtn(
+                        icon = Icons.Default.Fullscreen,
+                        contentDescription = "Fullscreen",
+                        onClick = { onToggleFullScreen(true) },
+                        testTag = "ultra_browser_fullscreen"
+                    )
+                    UltraFlatIconBtn(
+                        icon = Icons.Default.Close,
+                        contentDescription = "Exit Browser",
+                        accent = CoralAccent,
+                        onClick = {
+                            if (isPrivateMode) {
+                                TvBrowserHistoryStore.wipePrivateSessionData(webViewRef)
+                            }
+                            onExitToHomeTab()
+                        },
+                        testTag = "ultra_browser_exit"
+                    )
+                }
+            }
+
+            if (isLoading && customVideoView == null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(2.5.dp)
+                        .background(UltraBorder)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth((loadProgress.coerceIn(8, 100) / 100f))
+                            .background(if (isPrivateMode) VioletSecondary else CyanPrimary)
+                    )
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .onSizeChanged { canvasSize = it }
+                    .focusRequester(webCanvasFocusRequester)
+                    .then(
+                        if (isMouseMode) {
+                            Modifier
+                                .focusable()
+                                .onPreviewKeyEvent { ev ->
+                                    if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                    val step = 0.032f
+                                    when (ev.nativeKeyEvent.keyCode) {
+                                        KeyEvent.KEYCODE_DPAD_LEFT -> {
+                                            cursorX = (cursorX - step).coerceIn(0.01f, 0.99f)
+                                            true
+                                        }
+                                        KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                                            cursorX = (cursorX + step).coerceIn(0.01f, 0.99f)
+                                            true
+                                        }
+                                        KeyEvent.KEYCODE_DPAD_UP -> {
+                                            if (cursorY <= 0.04f) {
+                                                val wv = webViewRef
+                                                if (wv != null && wv.scrollY > 0) {
+                                                    wv.scrollBy(0, -140)
+                                                } else {
+                                                    isMouseMode = false
+                                                    firstToolbarFocusRequester.safeRequestFocus()
+                                                }
+                                            } else {
+                                                cursorY = (cursorY - step).coerceIn(0.01f, 0.99f)
+                                            }
+                                            true
+                                        }
+                                        KeyEvent.KEYCODE_DPAD_DOWN -> {
+                                            if (cursorY >= 0.95f) {
+                                                webViewRef?.scrollBy(0, 140)
+                                            } else {
+                                                cursorY = (cursorY + step).coerceIn(0.01f, 0.99f)
+                                            }
+                                            true
+                                        }
+                                        KeyEvent.KEYCODE_DPAD_CENTER,
+                                        KeyEvent.KEYCODE_ENTER,
+                                        KeyEvent.KEYCODE_BUTTON_A -> {
+                                            dispatchMouseClickAtCursor()
+                                            true
+                                        }
+                                        KeyEvent.KEYCODE_BACK -> {
+                                            isMouseMode = false
+                                            firstToolbarFocusRequester.safeRequestFocus()
+                                            true
+                                        }
+                                        else -> false
+                                    }
+                                }
+                        } else Modifier
+                    )
+            ) {
+                AndroidView(
+                    factory = { ctx ->
+                        WebView(ctx).apply {
+                            layoutParams = ViewGroup.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT
+                            )
+                            setBackgroundColor(AndroidColor.parseColor("#070A12"))
+                            settings.apply {
+                                javaScriptEnabled = true
+                                domStorageEnabled = true
+                                useWideViewPort = true
+                                loadWithOverviewMode = true
+                                builtInZoomControls = false
+                                displayZoomControls = false
+                                setSupportMultipleWindows(false)
+                                cacheMode = WebSettings.LOAD_DEFAULT
+                                mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                                mediaPlaybackRequiresUserGesture = false
+                                userAgentString = ULTRA_DESKTOP_UA
+                                textZoom = textZoomPercent
+                            }
+                            CookieManager.getInstance().setAcceptCookie(true)
+                            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                            setDownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
+                                runCatching {
+                                    val fileName = URLUtil.guessFileName(url, contentDisposition, mimetype)
+                                    val req = DownloadManager.Request(Uri.parse(url)).apply {
+                                        setMimeType(mimetype)
+                                        addRequestHeader("User-Agent", userAgent)
+                                        setTitle(fileName)
+                                        setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                                        setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
+                                    }
+                                    val dm = ctx.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
+                                    dm?.enqueue(req)
+                                    Toast.makeText(ctx, "Downloading $fileName", Toast.LENGTH_SHORT).show()
+                                }.onFailure {
+                                    Toast.makeText(ctx, "Download failed", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                            webViewClient = object : WebViewClient() {
+                                override fun shouldOverrideUrlLoading(
+                                    view: WebView?,
+                                    request: WebResourceRequest?
+                                ): Boolean {
+                                    val u = request?.url?.toString().orEmpty()
+                                    if (u.startsWith("http://") || u.startsWith("https://")) {
+                                        return false
+                                    }
+                                    return true
+                                }
+
+                                override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                                    isLoading = true
+                                    loadProgress = 12
+                                    if (!url.isNullOrBlank()) {
+                                        urlInput = url
+                                        activeUrl = url
+                                    }
+                                }
+
+                                override fun onPageFinished(view: WebView?, url: String?) {
+                                    isLoading = false
+                                    loadProgress = 100
+                                    if (!url.isNullOrBlank()) {
+                                        urlInput = url
+                                        activeUrl = url
+                                        val pageTitle = view?.title?.trim().orEmpty().ifBlank { url }
+                                        currentPageTitle = pageTitle
+                                        if (!isPrivateMode) {
+                                            TvBrowserHistoryStore.recordVisit(
+                                                context = ctx,
+                                                profileId = bookmarkNamespace,
+                                                url = url,
+                                                title = pageTitle
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            webChromeClient = object : WebChromeClient() {
+                                override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                                    loadProgress = newProgress
+                                }
+
+                                override fun onReceivedTitle(view: WebView?, title: String?) {
+                                    if (!title.isNullOrBlank()) {
+                                        currentPageTitle = title
+                                    }
+                                }
+
+                                override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                                    customVideoView = view
+                                    customVideoCallback = callback
+                                }
+
+                                override fun onHideCustomView() {
+                                    customVideoView = null
+                                    customVideoCallback = null
+                                }
+                            }
+                            loadUrl(activeUrl)
+                            webViewRef = this
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+
+                // Flat Virtual Mouse Cursor Overlay
+                if (isMouseMode && customVideoView == null) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val cx = cursorX * size.width
+                        val cy = cursorY * size.height
+                        val arrow = Path().apply {
+                            moveTo(cx, cy)
+                            lineTo(cx, cy + 24f)
+                            lineTo(cx + 6.5f, cy + 18.5f)
+                            lineTo(cx + 12f, cy + 27f)
+                            lineTo(cx + 15.5f, cy + 25f)
+                            lineTo(cx + 10.5f, cy + 16.5f)
+                            lineTo(cx + 18f, cy + 16.5f)
+                            close()
+                        }
+                        drawPath(arrow, color = CyanPrimary)
+                        drawPath(arrow, color = Color.White, style = Stroke(width = 2.2f))
+                        drawCircle(color = Color.White, radius = 2.5f, center = Offset(cx, cy))
+                    }
+                }
+
+                if (isFullScreen && customVideoView == null) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(12.dp)
+                    ) {
+                        UltraFlatIconBtn(
+                            icon = Icons.Default.FullscreenExit,
+                            contentDescription = "Exit Fullscreen",
+                            onClick = { onToggleFullScreen(false) },
+                            testTag = "ultra_browser_exit_fullscreen"
+                        )
+                    }
+                }
+            }
+        }
+
+        // Fullscreen HTML5 Video Container
+        val videoView = customVideoView
+        if (videoView != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black)
+            ) {
+                AndroidView(
+                    factory = { ctx ->
+                        FrameLayout(ctx).apply {
+                            (videoView.parent as? ViewGroup)?.removeView(videoView)
+                            addView(
+                                videoView,
+                                FrameLayout.LayoutParams(
+                                    FrameLayout.LayoutParams.MATCH_PARENT,
+                                    FrameLayout.LayoutParams.MATCH_PARENT
+                                )
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
+    }
+
+    // Flat URL & Quick Sites Input Modal (100% D-Pad / System IME / RNA Keyboard Safe)
+    if (showUrlModal) {
+        var typed by remember(activeUrl) { mutableStateOf(activeUrl) }
+        val rnaDefaultIme = isRnaKeyboardDefaultIme(context)
+        var showUltraRnaKb by remember { mutableStateOf(rnaDefaultIme) }
+        val fieldFocus = remember { FocusRequester() }
+        val goBtnFocus = remember { FocusRequester() }
+        val firstChipFocus = remember { FocusRequester() }
+        val firstQuickFocus = remember { FocusRequester() }
+
+        Dialog(
+            onDismissRequest = {
+                showUltraRnaKb = false
+                com.frostysys.RnaTvInputMethodService.instance?.forceHideKeyboard()
+                showUrlModal = false
+            },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            EnableSystemKeyboardInDialog()
+            val dialogView = LocalView.current
+            val dialogKb = LocalSoftwareKeyboardController.current
+            val dialogFocusManager = LocalFocusManager.current
+
+            fun submitAndClose() {
+                dialogKb?.hide()
+                com.frostysys.RnaTvInputMethodService.instance?.forceHideKeyboard()
+                showUltraRnaKb = false
+                navigateTo(typed)
+                showUrlModal = false
+            }
+
+            fun cancelAndClose() {
+                dialogKb?.hide()
+                com.frostysys.RnaTvInputMethodService.instance?.forceHideKeyboard()
+                showUltraRnaKb = false
+                showUrlModal = false
+            }
+
+            LaunchedEffect(showUrlModal, rnaDefaultIme) {
+                if (showUrlModal && !rnaDefaultIme) {
+                    delay(80L)
+                    openDeviceDefaultKeyboard(
+                        context = context,
+                        view = dialogView,
+                        focusRequester = fieldFocus,
+                        keyboardController = dialogKb
+                    )
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xCC05070D))
+            ) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 24.dp, start = 36.dp, end = 36.dp)
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(UltraPanel)
+                        .border(1.5.dp, CyanPrimary, RoundedCornerShape(16.dp))
+                        .padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        UltraTextLabel(
+                            text = "URL or Search",
+                            color = UltraText,
+                            fontSize = 15f,
+                            fontWeight = FontWeight.Bold,
+                            useDisplay = true
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf("https://", "www.", ".com", ".org", "Clear").forEachIndexed { idx, token ->
+                                UltraFlatPillBtn(
+                                    label = token,
+                                    onClick = { if (token == "Clear") typed = "" else typed += token },
+                                    modifier = if (idx == 0) Modifier.focusRequester(firstChipFocus) else Modifier,
+                                    testTag = "ultra_url_chip_$idx"
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        var inputFocused by remember { mutableStateOf(false) }
+                        Box(
+                            contentAlignment = Alignment.CenterStart,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(46.dp)
+                                .clip(UltraShape)
+                                .background(UltraBg)
+                                .border(
+                                    width = if (inputFocused) 2.dp else 1.dp,
+                                    color = if (inputFocused) CyanPrimary else UltraBorder,
+                                    shape = UltraShape
+                                )
+                                .padding(horizontal = 14.dp)
+                        ) {
+                            BasicTextField(
+                                value = typed,
+                                onValueChange = { typed = it },
+                                readOnly = rnaDefaultIme,
+                                singleLine = true,
+                                cursorBrush = SolidColor(CyanPrimary),
+                                textStyle = TextStyle(
+                                    color = UltraText,
+                                    fontFamily = MonoFontFamily,
+                                    fontSize = 14.sp
+                                ),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                                keyboardActions = KeyboardActions(
+                                    onGo = { submitAndClose() },
+                                    onSearch = { submitAndClose() },
+                                    onDone = { submitAndClose() },
+                                    onSend = { submitAndClose() }
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .focusRequester(fieldFocus)
+                                    .onFocusChanged { inputFocused = it.isFocused }
+                                    .tvKeyboardFieldTrigger(
+                                        context = context,
+                                        view = dialogView,
+                                        focusRequester = fieldFocus,
+                                        keyboardController = dialogKb,
+                                        onOpenRnaKeyboard = { showUltraRnaKb = true },
+                                        onSubmit = { submitAndClose() },
+                                        onEscapeUp = { firstChipFocus.safeRequestFocus() },
+                                        onEscapeDown = { firstQuickFocus.safeRequestFocus() },
+                                        onEscapeRight = { goBtnFocus.safeRequestFocus() },
+                                        onBackDismiss = { cancelAndClose() },
+                                        isReadOnly = rnaDefaultIme,
+                                        focusManager = dialogFocusManager
+                                    )
+                                    .testTag("ultra_url_modal_field")
+                            )
+                        }
+                        UltraFlatPillBtn(
+                            label = "Go",
+                            accent = CyanPrimary,
+                            selected = true,
+                            onClick = { submitAndClose() },
+                            modifier = Modifier.focusRequester(goBtnFocus),
+                            testTag = "ultra_url_modal_go"
+                        )
+                    }
+
+                    val quickSites = remember {
+                        listOf(
+                            "Google" to "https://www.google.com",
+                            "YouTube" to "https://www.youtube.com",
+                            "DuckDuckGo" to "https://duckduckgo.com",
+                            "Wikipedia" to "https://www.wikipedia.org",
+                            "Reddit" to "https://www.reddit.com",
+                            "Twitch" to "https://www.twitch.tv",
+                            "GitHub" to "https://github.com",
+                            "Poki" to "https://poki.com"
+                        )
+                    }
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        itemsIndexed(quickSites) { idx, (label, siteUrl) ->
+                            UltraFlatPillBtn(
+                                label = label,
+                                onClick = {
+                                    dialogKb?.hide()
+                                    com.frostysys.RnaTvInputMethodService.instance?.forceHideKeyboard()
+                                    showUltraRnaKb = false
+                                    navigateTo(siteUrl)
+                                    showUrlModal = false
+                                },
+                                modifier = if (idx == 0) Modifier.focusRequester(firstQuickFocus) else Modifier,
+                                testTag = "ultra_quick_site_$idx"
+                            )
+                        }
+                    }
+                }
+
+                if (rnaDefaultIme) {
+                    RnaTvKeyboardOverlay(
+                        visible = showUltraRnaKb,
+                        currentText = typed,
+                        fieldHint = "Search Google or type URL...",
+                        showTextPreviewBar = true,
+                        onTextChange = { typed = it },
+                        onCommitChar = { typed += it },
+                        onBackspace = { if (typed.isNotEmpty()) typed = typed.dropLast(1) },
+                        onSearchOrSubmit = { submitAndClose() },
+                        onDismiss = {
+                            showUltraRnaKb = false
+                            goBtnFocus.safeRequestFocus()
+                        }
                     )
                 }
             }
         }
+    }
+
+    // Flat Bookmarks Manager Modal
+    if (showBookmarksDialog) {
+        Dialog(
+            onDismissRequest = { showBookmarksDialog = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xCC05070D)),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth(0.65f)
+                        .fillMaxHeight(0.75f)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(UltraPanel)
+                        .border(1.5.dp, AmberAccent.copy(alpha = 0.6f), RoundedCornerShape(18.dp))
+                        .padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Bookmarks,
+                                contentDescription = null,
+                                tint = AmberAccent,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            UltraTextLabel(
+                                text = "Bookmarks",
+                                color = UltraText,
+                                fontSize = 18f,
+                                fontWeight = FontWeight.Bold,
+                                useDisplay = true
+                            )
+                        }
+                        UltraFlatIconBtn(
+                            icon = Icons.Default.Close,
+                            contentDescription = "Close Bookmarks",
+                            onClick = { showBookmarksDialog = false },
+                            testTag = "ultra_bookmarks_close"
+                        )
+                    }
+
+                    LazyColumn(
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        itemsIndexed(bookmarks) { idx, bm ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                var itemFocused by remember { mutableStateOf(false) }
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(UltraShape)
+                                        .background(if (itemFocused) Color.White else UltraPanelAlt)
+                                        .border(
+                                            width = if (itemFocused) 2.dp else 1.dp,
+                                            color = if (itemFocused) AmberAccent else UltraBorder,
+                                            shape = UltraShape
+                                        )
+                                        .onFocusChanged { itemFocused = it.isFocused }
+                                        .clickable {
+                                            navigateTo(bm.url)
+                                            showBookmarksDialog = false
+                                        }
+                                        .focusable()
+                                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                                        .testTag("ultra_bookmark_item_$idx")
+                                ) {
+                                    UltraTextLabel(
+                                        text = bm.title,
+                                        color = if (itemFocused) UltraDarkText else UltraText,
+                                        fontSize = 14f,
+                                        fontWeight = FontWeight.Bold,
+                                        useDisplay = true
+                                    )
+                                    UltraTextLabel(
+                                        text = bm.url,
+                                        color = if (itemFocused) Color(0xFF334155) else UltraTextMuted,
+                                        fontSize = 11.5f,
+                                        useMono = true
+                                    )
+                                }
+                                UltraFlatIconBtn(
+                                    icon = Icons.Default.DeleteOutline,
+                                    contentDescription = "Delete Bookmark",
+                                    accent = CoralAccent,
+                                    onClick = {
+                                        val updated = bookmarks.filterNot { it.url == bm.url }
+                                        bookmarks = updated
+                                        saveUltraBookmarks(controlPrefs, bookmarkNamespace, updated)
+                                    },
+                                    testTag = "ultra_bookmark_del_$idx"
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Shared History Manager Dialog
+    if (showHistoryDialog) {
+        TvBrowserHistoryDialog(
+            profileId = bookmarkNamespace,
+            onOpenUrl = { urlToOpen ->
+                navigateTo(urlToOpen)
+                showHistoryDialog = false
+            },
+            onDismiss = { showHistoryDialog = false }
+        )
     }
 }
 
