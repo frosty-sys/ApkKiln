@@ -1,0 +1,32 @@
+name: Generate Release Keystore
+
+on:
+  workflow_dispatch:
+
+jobs:
+  generate-keystore:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Generate JKS Keystore
+        run: |
+          keytool -genkeypair -v \
+            -keystore release.jks \
+            -alias youtube_re_key \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -storepass hello1morning \
+            -keypass hello1morning \
+            -dname "CN=FrostySys, OU=Dev, O=FrostySys, L=Unknown, S=Unknown, C=US"
+
+      - name: Encode Keystore to Base64
+        run: base64 -w 0 release.jks > keystore_base64.txt
+
+      - name: Upload Keystore Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-keystore-bundle
+          path: |
+            release.jks
+            keystore_base64.txt
+          retention-days: 1
