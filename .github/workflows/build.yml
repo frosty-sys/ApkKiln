@@ -43,15 +43,15 @@ jobs:
         run: |
           mkdir -p release-apks
           VERSION_NAME="${{ steps.version.outputs.version_name }}"
-          ARCHIVE_PATH="release-apks/RNA-v${VERSION_NAME}.source-code.zip"
+          ARCHIVE_PATH="release-apks/ApkKiln-v${VERSION_NAME}.source-code.zip"
           git archive --format=zip \
-            --prefix="RNA-v${VERSION_NAME}/" \
+            --prefix="ApkKiln-v${VERSION_NAME}/" \
             -o "$ARCHIVE_PATH" \
             HEAD
           zip -d "$ARCHIVE_PATH" \
-            "RNA-v${VERSION_NAME}/app/src/main/java/com/example/*" \
-            "RNA-v${VERSION_NAME}/app/src/test/java/com/example/*" \
-            "RNA-v${VERSION_NAME}/app/src/androidTest/java/com/example/*" >/dev/null 2>&1 || true
+            "ApkKiln-v${VERSION_NAME}/app/src/main/java/com/example/*" \
+            "ApkKiln-v${VERSION_NAME}/app/src/test/java/com/example/*" \
+            "ApkKiln-v${VERSION_NAME}/app/src/androidTest/java/com/example/*" >/dev/null 2>&1 || true
           ls -lh "$ARCHIVE_PATH"
 
       - name: Set up JDK 17
@@ -112,7 +112,7 @@ jobs:
           VERSION_NAME: ${{ steps.version.outputs.version_name }}
         run: |
           RESOLVED_KEY_PASSWORD="${KEYSTORE_PASSWORD:-${KEY_PASSWORD:-$STORE_PASSWORD}}"
-          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$STORE_PASSWORD" ] \vert{}\vert{} [ -z "$RESOLVED_KEY_PASSWORD" ]; then
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$STORE_PASSWORD" ] || [ -z "$RESOLVED_KEY_PASSWORD" ]; then
             echo "ERROR: Missing KEYSTORE_BASE64, STORE_PASSWORD, or KEYSTORE_PASSWORD/KEY_PASSWORD in GitHub Secrets!"
             exit 1
           fi
@@ -133,10 +133,117 @@ jobs:
             --ks-key-alias youtube_re_key \
             --ks-pass "pass:$STORE_PASSWORD" \
             --key-pass "pass:$RESOLVED_KEY_PASSWORD" \
-            --out "release-apks/RNA-v${VERSION_NAME}-github.apk" \
+            --out "release-apks/ApkKiln-v${VERSION_NAME}-github.apk" \
             "aligned-github.apk"
-          "$BUILD_TOOLS/apksigner" verify --print-certs "release-apks/RNA-v${VERSION_NAME}-github.apk"
+          "$BUILD_TOOLS/apksigner" verify --print-certs "release-apks/ApkKiln-v${VERSION_NAME}-github.apk"
 
           FDROID_RAW_APK=$(find app/build/outputs/apk/fdroid/release -maxdepth 1 -name "*.apk" | head -n 1)
           if [ -z "$FDROID_RAW_APK" ]; then
-            echo "ERROR: F-
+            echo "ERROR: F-Droid release APK not found!"
+            exit 1
+          fi
+          "$BUILD_TOOLS/zipalign" -p -f 4 "$FDROID_RAW_APK" "aligned-fdroid.apk"
+          "$BUILD_TOOLS/apksigner" sign \
+            --ks my-upload-key.jks \
+            --ks-key-alias youtube_re_key \
+            --ks-pass "pass:$STORE_PASSWORD" \
+            --key-pass "pass:$RESOLVED_KEY_PASSWORD" \
+            --out "release-apks/ApkKiln-v${VERSION_NAME}-fdroid.apk" \
+            "aligned-fdroid.apk"
+          "$BUILD_TOOLS/apksigner" verify --print-certs "release-apks/ApkKiln-v${VERSION_NAME}-fdroid.apk"
+
+          ls -lh release-apks/
+
+      - name: Upload Signed GitHub APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ApkKiln-v${{ steps.version.outputs.version_name }}-github
+          path: release-apks/ApkKiln-v${{ steps.version.outputs.version_name }}-github.apk
+
+      - name: Upload Signed F-Droid APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ApkKiln-v${{ steps.version.outputs.version_name }}-fdroid
+          path: release-apks/ApkKiln-v${{ steps.version.outputs.version_name }}-fdroid.apk
+
+      - name: Upload Source Code Archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: ApkKiln-v${{ steps.version.outputs.version_name }}-source-code
+          path: release-apks/ApkKiln-v${{ steps.version.outputs.version_name }}.source-code.zip
+
+      - name: Attach GitHub APK & Source Code to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          generate_release_notes: true
+          files: |
+            release-apks/ApkKiln-v${{ steps.version.outputs.version_name }}-github.apk
+            release-apks/ApkKiln-v${{ steps.version.outputs.version_name }}.source-code.zip
+
+      - name: Check Newest Published Release & Attach Missing APK / Source Code
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+        run: |
+          set -euo pipefail
+
+          # Fetch the newest published (non-draft) release
+          RELEASE_JSON=$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" 2>/dev/null || true)
+          if [ -z "$RELEASE_JSON" ] || ! echo "$RELEASE_JSON" | jq -e '.tag_name' >/dev/null 2>&1; then
+            RELEASE_JSON=$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=20" \
+              --jq 'map(select(.draft == false)) | .[0]' 2>/dev/null || true)
+          fi
+
+          if [ -z "$RELEASE_JSON" ] || [ "$RELEASE_JSON" = "null" ]; then
+            echo "No published GitHub release found yet. Skipping auto-attach check."
+            exit 0
+          fi
+
+          TAG_NAME=$(echo "$RELEASE_JSON" | jq -r '.tag_name')
+          RELEASE_VER="${TAG_NAME#v}"
+          ASSETS=$(echo "$RELEASE_JSON" | jq -r '.assets[].name' || true)
+
+          echo "Newest published release: ${TAG_NAME}"
+          echo "Existing release assets:"
+          echo "${ASSETS:-<none>}"
+
+          HAS_APK=false
+          HAS_SOURCE=false
+          if echo "$ASSETS" | grep -qiE '\.apk$'; then
+            HAS_APK=true
+          fi
+          if echo "$ASSETS" | grep -qiE 'source-code.*\.zip$'; then
+            HAS_SOURCE=true
+          fi
+
+          MISSING_FILES=()
+
+          if [ "$HAS_APK" = "false" ]; then
+            TARGET_APK="release-apks/ApkKiln-v${RELEASE_VER}-github.apk"
+            BUILT_APK="release-apks/ApkKiln-v${VERSION_NAME}-github.apk"
+            if [ "$BUILT_APK" != "$TARGET_APK" ]; then
+              cp "$BUILT_APK" "$TARGET_APK"
+            fi
+            echo "APK missing on release ${TAG_NAME} — queued ${TARGET_APK}"
+            MISSING_FILES+=("$TARGET_APK")
+          fi
+
+          if [ "$HAS_SOURCE" = "false" ]; then
+            TARGET_ZIP="release-apks/ApkKiln-v${RELEASE_VER}.source-code.zip"
+            BUILT_ZIP="release-apks/ApkKiln-v${VERSION_NAME}.source-code.zip"
+            if [ "$BUILT_ZIP" != "$TARGET_ZIP" ]; then
+              cp "$BUILT_ZIP" "$TARGET_ZIP"
+            fi
+            echo "Source code zip missing on release ${TAG_NAME} — queued ${TARGET_ZIP}"
+            MISSING_FILES+=("$TARGET_ZIP")
+          fi
+
+          if [ "${#MISSING_FILES[@]}" -gt 0 ]; then
+            echo "Attaching ${#MISSING_FILES[@]} missing asset(s) to published release ${TAG_NAME}..."
+            gh release upload "$TAG_NAME" "${MISSING_FILES[@]}" --clobber
+            echo "Successfully attached missing release assets to ${TAG_NAME}."
+          else
+            echo "Release ${TAG_NAME} already has both APK and source code attached."
+          fi
