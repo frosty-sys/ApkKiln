@@ -17,8 +17,11 @@ data class StudioProjectMeta(
 data class VfsFileEntry(
     val path: String,
     val lineCount: Int,
+    val charCount: Int,
     val sizeBytes: Int,
     val isModified: Boolean,
+    val isEmpty: Boolean,
+    val isLarge: Boolean,
     val extension: String
 )
 
@@ -30,12 +33,27 @@ data class VfsCommitSnapshot(
     val files: Map<String, String>
 )
 
+data class ArchivedHistoryCommit(
+    val commitId: String,
+    val summaryBullets: String,
+    val timestampMs: Long,
+    val verbatimMessages: List<Pair<String, String>> // role to content
+)
+
 /**
  * Local-first Virtual File System persisted under `filesDir/studio_projects/<projectId>/`.
- * Supports pre-seeded Android starter templates, 500-line windowed reads, `[MODIFIED]` tracking,
- * commit snapshots (`/commits/commit-N`), verbatim history recall, and 1-tap Undo Turn restores.
+ * Features:
+ * - Strict path traversal sanitizer (`normalizePath`) + trailing separator confinement check
+ * - Tree-only default listing with `[OPEN]`, `[EMPTY]`, `[LARGE >500L]`, `[MODIFIED]` badges
+ * - 500-line windowed reads (`MAX_AUTO_READ_LINES = 500`)
+ * - Pre-turn & post-turn commit snapshots, surgical patch revert, and archived history commits
  */
 class VirtualFileSystem(context: Context) {
+    companion object {
+        const val MAX_AUTO_READ_LINES = 500
+        private val FORBIDDEN_PATH_CHARS = Regex("[\\u0000\\r\\n<>:\"|?*]")
+    }
+
     private val appContext = context.applicationContext
     private val rootDir = File(appContext.filesDir, "studio_projects").apply { mkdirs() }
     private val indexFile = File(rootDir, "projects_index.json")
@@ -129,8 +147,11 @@ class VirtualFileSystem(context: Context) {
                 VfsFileEntry(
                     path = rel,
                     lineCount = lines,
+                    charCount = text.length,
                     sizeBytes = text.toByteArray(Charsets.UTF_8).size,
                     isModified = rel in modifiedPaths,
+                    isEmpty = text.isBlank(),
+                    isLarge = lines > MAX_AUTO_READ_LINES,
                     extension = rel.substringAfterLast('.', "").lowercase()
                 )
             }
@@ -154,21 +175,53 @@ class VirtualFileSystem(context: Context) {
     }
 
     @Synchronized
-    fun buildFileTreeSummary(): String {
+    fun buildFileTreeSummary(openFilePath: String? = null): String {
         val entries = listFiles()
         val project = getActiveProject()
         return buildString {
             appendLine("PROJECT: ${project.name} (${project.packageName})")
             appendLine("FILES (${entries.size}):")
             entries.forEach { e ->
-                val modTag = if (e.isModified) " [MODIFIED]" else ""
-                appendLine("- ${e.path} (${e.lineCount} lines)$modTag")
+                val tags = buildList {
+                    if (openFilePath != null && e.path == openFilePath) add("[OPEN]")
+                    if (e.isEmpty) add("[EMPTY]")
+                    if (e.isLarge) add("[LARGE >500L — use line range]")
+                    if (e.isModified) add("[MODIFIED]")
+                }
+                val suffix = if (tags.isNotEmpty()) " " + tags.joinToString(" ") else ""
+                appendLine("- ${e.path} (${e.lineCount}L, ${e.charCount} chars)$suffix")
+            }
+            val historyCommits = listHistoryCommits()
+            if (historyCommits.isNotEmpty()) {
+                appendLine("ARCHIVED HISTORY: ${historyCommits.joinToString(", ") { it.commitId }}")
             }
             val commits = listCommits()
             if (commits.isNotEmpty()) {
-                appendLine("COMMITS: ${commits.takeLast(5).joinToString(", ") { it.commitId }}")
+                appendLine("SNAPSHOTS: ${commits.takeLast(5).joinToString(", ") { it.commitId }}")
             }
         }.trimEnd()
+    }
+
+    /**
+     * Compact read-only symbol summary of related Kotlin files for scoped worker sub-agents.
+     */
+    @Synchronized
+    fun buildCompactSymbolSummary(excludePath: String): String {
+        val files = readAllFilesMap()
+        val symbolRegex = Regex("""^\s*(package\s+[\w.]+|(?:public\s+|internal\s+|data\s+|sealed\s+|enum\s+)?(?:class|object|interface|fun)\s+[A-Za-z0-9_<>]+[^\n{]*)""")
+        return buildString {
+            files.forEach { (path, content) ->
+                if (path == excludePath || !path.endsWith(".kt")) return@forEach
+                val symbols = content.lineSequence()
+                    .mapNotNull { line -> symbolRegex.find(line)?.groupValues?.getOrNull(1)?.trim() }
+                    .take(12)
+                    .toList()
+                if (symbols.isNotEmpty()) {
+                    appendLine("$path:")
+                    symbols.forEach { appendLine("  $it") }
+                }
+            }
+        }.take(2400).trimEnd()
     }
 
     @Synchronized
@@ -179,31 +232,36 @@ class VirtualFileSystem(context: Context) {
     }
 
     /**
-     * Windowed read capped at 500 lines per call to keep prompt budgets lean.
+     * Windowed read capped at 500 lines (`MAX_AUTO_READ_LINES`) per call.
      */
     @Synchronized
-    fun readFileWindow(relPath: String, startLine: Int = 1, endLine: Int = 500): String {
-        val content = readFile(relPath) ?: return "ERROR: File not found: $relPath"
+    fun readFileWindow(relPath: String, startLine: Int = 1, endLine: Int = MAX_AUTO_READ_LINES): String {
+        val clean = normalizePath(relPath) ?: return "ERROR: Invalid file path: $relPath"
+        val content = readFile(clean) ?: return "ERROR: File not found: $clean"
         val lines = content.replace("\r\n", "\n").split("\n")
         val total = lines.size
         val safeStart = startLine.coerceIn(1, total.coerceAtLeast(1))
-        val safeEnd = endLine.coerceIn(safeStart, (safeStart + 499).coerceAtMost(total))
+        val safeEnd = endLine.coerceIn(safeStart, (safeStart + MAX_AUTO_READ_LINES - 1).coerceAtMost(total))
         return buildString {
-            appendLine("FILE: $relPath (lines $safeStart-$safeEnd of $total)")
+            appendLine("FILE: $clean (lines $safeStart-$safeEnd of $total)")
             for (i in safeStart..safeEnd) {
                 appendLine("$i: ${lines[i - 1]}")
             }
             if (safeEnd < total) {
-                appendLine("... (${total - safeEnd} more lines; call <file_read path=\"$relPath\" start=\"${safeEnd + 1}\" end=\"${(safeEnd + 500).coerceAtMost(total)}\" />)")
+                val nextStart = safeEnd + 1
+                val nextEnd = (safeEnd + MAX_AUTO_READ_LINES).coerceAtMost(total)
+                appendLine("[NOTICE] ${total - safeEnd} more lines remain. Read next slice with: <file_read path=\"$clean\" start=\"$nextStart\" end=\"$nextEnd\" />")
             }
         }.trimEnd()
     }
 
     @Synchronized
     fun writeFile(relPath: String, content: String, markModified: Boolean = true): Boolean {
-        val clean = sanitizeRelativePath(relPath) ?: return false
+        val clean = normalizePath(relPath) ?: return false
         val previous = readFile(clean)
-        writeRawFile(projectWorkDir(activeProjectId), clean, content)
+        val target = resolveSafeFile(clean) ?: return false
+        target.parentFile?.mkdirs()
+        target.writeText(content)
         if (markModified) {
             modifiedPaths.add(clean)
             if (previous != null && previous != content) {
@@ -216,13 +274,16 @@ class VirtualFileSystem(context: Context) {
 
     @Synchronized
     fun patchFile(relPath: String, search: String, replace: String): SurgicalPatchEngine.PatchOutcome {
-        val clean = sanitizeRelativePath(relPath)
-            ?: return SurgicalPatchEngine.PatchOutcome(false, SurgicalPatchEngine.MatchMode.NOT_FOUND, "", "", "Invalid path: $relPath")
+        val clean = normalizePath(relPath)
+            ?: return SurgicalPatchEngine.PatchOutcome(false, SurgicalPatchEngine.MatchMode.NOT_FOUND, "", "", errorMessage = "Invalid path: $relPath")
         val current = readFile(clean)
-            ?: return SurgicalPatchEngine.PatchOutcome(false, SurgicalPatchEngine.MatchMode.NOT_FOUND, "", "", "File not found: $clean")
+            ?: return SurgicalPatchEngine.PatchOutcome(false, SurgicalPatchEngine.MatchMode.NOT_FOUND, "", "", errorMessage = "File not found: $clean")
         val outcome = SurgicalPatchEngine.applyPatch(current, search, replace)
         if (outcome.success) {
-            writeRawFile(projectWorkDir(activeProjectId), clean, outcome.updatedContent)
+            val target = resolveSafeFile(clean)
+                ?: return SurgicalPatchEngine.PatchOutcome(false, SurgicalPatchEngine.MatchMode.NOT_FOUND, "", "", errorMessage = "Invalid path: $relPath")
+            target.parentFile?.mkdirs()
+            target.writeText(outcome.updatedContent)
             modifiedPaths.add(clean)
             lastDiffsByPath[clean] = outcome.diffPreview
             touchActiveProject()
@@ -231,12 +292,44 @@ class VirtualFileSystem(context: Context) {
     }
 
     @Synchronized
+    fun revertPatch(relPath: String, appliedReplacement: String, matchedOriginal: String): SurgicalPatchEngine.PatchOutcome {
+        val clean = normalizePath(relPath)
+            ?: return SurgicalPatchEngine.PatchOutcome(false, SurgicalPatchEngine.MatchMode.NOT_FOUND, "", "", errorMessage = "Invalid path: $relPath")
+        val current = readFile(clean)
+            ?: return SurgicalPatchEngine.PatchOutcome(false, SurgicalPatchEngine.MatchMode.NOT_FOUND, "", "", errorMessage = "File not found: $clean")
+        val outcome = SurgicalPatchEngine.revertAppliedPatch(current, appliedReplacement, matchedOriginal)
+        if (outcome.success) {
+            val target = resolveSafeFile(clean)
+                ?: return SurgicalPatchEngine.PatchOutcome(false, SurgicalPatchEngine.MatchMode.NOT_FOUND, "", "", errorMessage = "Invalid path: $relPath")
+            target.writeText(outcome.updatedContent)
+            lastDiffsByPath[clean] = outcome.diffPreview
+            touchActiveProject()
+        }
+        return outcome
+    }
+
+    @Synchronized
+    fun copyFile(fromRelPath: String, toRelPath: String): Boolean {
+        val fromClean = normalizePath(fromRelPath) ?: return false
+        val toClean = normalizePath(toRelPath) ?: return false
+        val content = readFile(fromClean) ?: return false
+        val target = resolveSafeFile(toClean) ?: return false
+        target.parentFile?.mkdirs()
+        target.writeText(content)
+        modifiedPaths.add(toClean)
+        touchActiveProject()
+        return true
+    }
+
+    @Synchronized
     fun moveFile(fromRelPath: String, toRelPath: String): Boolean {
-        val fromClean = sanitizeRelativePath(fromRelPath) ?: return false
-        val toClean = sanitizeRelativePath(toRelPath) ?: return false
+        val fromClean = normalizePath(fromRelPath) ?: return false
+        val toClean = normalizePath(toRelPath) ?: return false
         val content = readFile(fromClean) ?: return false
         val fromFile = resolveSafeFile(fromClean) ?: return false
-        writeRawFile(projectWorkDir(activeProjectId), toClean, content)
+        val toFile = resolveSafeFile(toClean) ?: return false
+        toFile.parentFile?.mkdirs()
+        toFile.writeText(content)
         fromFile.delete()
         modifiedPaths.remove(fromClean)
         modifiedPaths.add(toClean)
@@ -246,7 +339,7 @@ class VirtualFileSystem(context: Context) {
 
     @Synchronized
     fun deleteFile(relPath: String): Boolean {
-        val clean = sanitizeRelativePath(relPath) ?: return false
+        val clean = normalizePath(relPath) ?: return false
         val target = resolveSafeFile(clean) ?: return false
         if (!target.exists()) return false
         val ok = target.delete()
@@ -304,9 +397,88 @@ class VirtualFileSystem(context: Context) {
             .sortedBy { it.timestampMs }
     }
 
+    // ── Archived Compacted History Commits ────────────────────────────────────
+
+    @Synchronized
+    fun archiveHistoryCommit(
+        summaryBullets: String,
+        verbatimMessages: List<Pair<String, String>>
+    ): ArchivedHistoryCommit {
+        val dir = projectHistoryCommitsDir(activeProjectId).apply { mkdirs() }
+        val nextNum = listHistoryCommits().size + 1
+        val commitId = "commit-$nextNum"
+        val record = ArchivedHistoryCommit(
+            commitId = commitId,
+            summaryBullets = summaryBullets,
+            timestampMs = System.currentTimeMillis(),
+            verbatimMessages = verbatimMessages
+        )
+        val arr = JSONArray()
+        verbatimMessages.forEach { (role, content) ->
+            arr.put(JSONObject().put("role", role).put("content", content))
+        }
+        val obj = JSONObject().apply {
+            put("commitId", record.commitId)
+            put("summaryBullets", record.summaryBullets)
+            put("timestampMs", record.timestampMs)
+            put("messages", arr)
+        }
+        File(dir, "$commitId.json").writeText(obj.toString())
+        return record
+    }
+
+    @Synchronized
+    fun listHistoryCommits(): List<ArchivedHistoryCommit> {
+        val dir = projectHistoryCommitsDir(activeProjectId)
+        if (!dir.exists()) return emptyList()
+        return dir.listFiles { f -> f.isFile && f.name.endsWith(".json") }
+            .orEmpty()
+            .mapNotNull { parseHistoryCommitFile(it) }
+            .sortedBy { it.timestampMs }
+    }
+
     @Synchronized
     fun readCommitVerbatim(commitId: String): String {
-        val cleanId = commitId.trim().replace(Regex("[^A-Za-z0-9_-]"), "")
+        val trimmed = commitId.trim()
+        if (trimmed.equals("list", ignoreCase = true)) {
+            val hist = listHistoryCommits()
+            val vfsCommits = listCommits()
+            return buildString {
+                if (hist.isNotEmpty()) {
+                    appendLine("ARCHIVED CHAT HISTORY COMMITS:")
+                    hist.forEach { h ->
+                        appendLine("- ${h.commitId} (${h.verbatimMessages.size} msgs): ${h.summaryBullets.lineSequence().firstOrNull().orEmpty().take(100)}")
+                    }
+                }
+                if (vfsCommits.isNotEmpty()) {
+                    appendLine("VFS FILE SNAPSHOTS:")
+                    vfsCommits.forEach { s ->
+                        appendLine("- ${s.commitId}: ${s.message} (${s.changedFiles.size} file(s))")
+                    }
+                }
+                if (hist.isEmpty() && vfsCommits.isEmpty()) {
+                    appendLine("No commits recorded yet.")
+                }
+            }.trimEnd()
+        }
+
+        val cleanId = trimmed.replace(Regex("[^A-Za-z0-9_-]"), "")
+        // Prefer archived chat history commit if present
+        val histFile = File(projectHistoryCommitsDir(activeProjectId), "$cleanId.json")
+        parseHistoryCommitFile(histFile)?.let { h ->
+            return buildString {
+                appendLine("ARCHIVED HISTORY COMMIT: ${h.commitId}")
+                appendLine("SUMMARY:")
+                appendLine(h.summaryBullets)
+                appendLine()
+                appendLine("VERBATIM MESSAGES (${h.verbatimMessages.size}):")
+                h.verbatimMessages.forEachIndexed { idx, (role, content) ->
+                    appendLine("[${idx + 1}] ${role.uppercase()}: ${content.take(1500)}")
+                }
+            }.trimEnd()
+        }
+
+        // Fall back to VFS snapshot commit
         val file = File(projectCommitsDir(activeProjectId), "$cleanId.json")
         val snap = parseCommitFile(file) ?: return "ERROR: Commit '$commitId' not found."
         return buildString {
@@ -353,24 +525,32 @@ class VirtualFileSystem(context: Context) {
         return null
     }
 
-    // ── Internal Helpers ──────────────────────────────────────────────────────
+    // ── Path Traversal Sanitizer & Confinement ────────────────────────────────
+
+    fun normalizePath(raw: String): String? {
+        if (FORBIDDEN_PATH_CHARS.containsMatchIn(raw)) return null
+        var norm = raw.trim().replace('\\', '/')
+        while (norm.startsWith("./")) norm = norm.removePrefix("./")
+        norm = norm.trimStart('/')
+        if (norm.isEmpty()) return null
+        val segments = norm.split('/')
+        if (segments.any { it.isEmpty() || it == "." || it == ".." }) return null
+        return segments.joinToString("/")
+    }
 
     private fun projectWorkDir(projectId: String): File = File(File(rootDir, projectId), "workspace")
 
     private fun projectCommitsDir(projectId: String): File = File(File(rootDir, projectId), "commits")
 
+    private fun projectHistoryCommitsDir(projectId: String): File = File(File(rootDir, projectId), "history_commits")
+
     private fun resolveSafeFile(relPath: String): File? {
-        val clean = sanitizeRelativePath(relPath) ?: return null
+        val clean = normalizePath(relPath) ?: return null
         val base = projectWorkDir(activeProjectId).canonicalFile
         val target = File(base, clean).canonicalFile
-        if (!target.path.startsWith(base.path)) return null
+        val basePrefix = if (base.path.endsWith(File.separator)) base.path else base.path + File.separator
+        if (!target.path.startsWith(basePrefix)) return null
         return target
-    }
-
-    private fun sanitizeRelativePath(raw: String): String? {
-        val norm = raw.trim().replace('\\', '/').trimStart('/')
-        if (norm.isEmpty() || norm.contains("..")) return null
-        return norm
     }
 
     private fun sanitizePackageName(raw: String): String {
@@ -383,7 +563,11 @@ class VirtualFileSystem(context: Context) {
     }
 
     private fun writeRawFile(baseDir: File, relPath: String, content: String) {
-        val out = File(baseDir, relPath)
+        val clean = normalizePath(relPath) ?: return
+        val baseCanonical = baseDir.canonicalFile
+        val out = File(baseCanonical, clean).canonicalFile
+        val basePrefix = if (baseCanonical.path.endsWith(File.separator)) baseCanonical.path else baseCanonical.path + File.separator
+        if (!out.path.startsWith(basePrefix)) return
         out.parentFile?.mkdirs()
         out.writeText(content)
     }
@@ -411,6 +595,26 @@ class VirtualFileSystem(context: Context) {
                 timestampMs = obj.optLong("timestampMs", 0L),
                 changedFiles = changed,
                 files = filesMap
+            )
+        }.getOrNull()
+    }
+
+    private fun parseHistoryCommitFile(file: File): ArchivedHistoryCommit? {
+        if (!file.exists()) return null
+        return runCatching {
+            val obj = JSONObject(file.readText())
+            val msgsArr = obj.optJSONArray("messages") ?: JSONArray()
+            val msgs = buildList {
+                for (i in 0 until msgsArr.length()) {
+                    val m = msgsArr.optJSONObject(i) ?: continue
+                    add(m.optString("role", "user") to m.optString("content", ""))
+                }
+            }
+            ArchivedHistoryCommit(
+                commitId = obj.optString("commitId", file.nameWithoutExtension),
+                summaryBullets = obj.optString("summaryBullets", ""),
+                timestampMs = obj.optLong("timestampMs", 0L),
+                verbatimMessages = msgs
             )
         }.getOrNull()
     }

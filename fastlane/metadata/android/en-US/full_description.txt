@@ -1,0 +1,9 @@
+ApkKiln Studio is a local-first, privacy-focused, GPLv3 native Android IDE and AI App Studio designed for building Kotlin and Jetpack Compose apps directly on Android phones and tablets.
+
+Key Features:
+- Zero-Key Free AI Router: Built-in adaptive reliability routing with hedged failover across free OpenAI-compatible gateways.
+- Bring Your Own Key (BYOK) & Local LAN Models: Connect Google Gemini (gemini-3.5-flash-lite), OpenAI, OpenRouter, Groq, local LAN Ollama servers, or on-device 127.0.0.1 inference servers.
+- Dual-Loop XML Agent & Surgical Patcher: Automatic ARCHITECT / BUILDER / WORKER model routing, parallel per-file-locked sub-agents, exact + indentation-aware code patches with diff counts, 1-tap Revert Patch, and cross-model recovery on interrupted turns.
+- Dual APK Build Pipelines: Build signed, installable APKs via GitHub Actions cloud builds (with 1-tap persistent release signing) or on-device local Android build toolchains, plus 1-tap Auto-Fix for compiler errors.
+- Virtual File System & Commits: Root-confined project explorer, syntax-highlighted code editor, project snapshots, and verbatim archived chat commits.
+- Privacy First: All API keys and tokens are encrypted locally with Android Keystore AES-256-GCM. Zero telemetry and no proprietary SDKs.

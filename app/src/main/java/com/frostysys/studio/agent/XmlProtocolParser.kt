@@ -4,13 +4,16 @@ import com.frostysys.studio.ai.ModelSmartnessTier
 import java.util.Locale
 
 sealed interface XmlToolCommand {
+    data class Thought(val text: String) : XmlToolCommand
     data class Plan(val text: String) : XmlToolCommand
     data class FileRead(val path: String, val startLine: Int = 1, val endLine: Int = 500) : XmlToolCommand
     data class FileWrite(val path: String, val content: String) : XmlToolCommand
     data class FilePatch(val path: String, val search: String, val replace: String) : XmlToolCommand
     data class FileMove(val from: String, val to: String) : XmlToolCommand
+    data class FileCopy(val from: String, val to: String) : XmlToolCommand
     data class FileDelete(val path: String) : XmlToolCommand
     data class HistoryRead(val commitId: String) : XmlToolCommand
+    data class WebOpen(val url: String, val startLine: Int = 1, val endLine: Int = 300) : XmlToolCommand
     data class SpawnAgent(
         val id: String,
         val tier: ModelSmartnessTier,
@@ -21,6 +24,7 @@ sealed interface XmlToolCommand {
 }
 
 data class ParsedXmlTurn(
+    val thought: String?,
     val plan: String?,
     val commands: List<XmlToolCommand>,
     val userMessages: List<String>,
@@ -28,24 +32,37 @@ data class ParsedXmlTurn(
 ) {
     val hasExecutableTools: Boolean
         get() = commands.any {
-            it !is XmlToolCommand.Plan && it !is XmlToolCommand.UserMessage
+            it !is XmlToolCommand.Plan &&
+                it !is XmlToolCommand.Thought &&
+                it !is XmlToolCommand.UserMessage
         }
 }
 
 /**
- * Strict yet resilient XML-like tag parser for the PatchForge protocol.
- * Safely handles raw unescaped Kotlin code (including `<T>`, `a < b && c > d`) inside
- * `<file_write>`, `<search>`, `<replace>`, and `<spawn_agent>`.
+ * Tag-boundary XML-like plain-text protocol parser (does NOT use strict XmlPullParser).
+ * Treats bodies inside `<file_write>`, `<search>`, `<replace>`, and `<spawn_agent>` as raw literal text
+ * so Kotlin generics (`List<String>`) and comparisons (`a < b && c > d`) never need escaping.
  */
 object XmlProtocolParser {
 
-    private val UNCLOSED_TAGS = listOf("file_write", "file_patch", "spawn_agent", "search", "replace")
+    private val STRUCTURAL_TAGS = listOf("file_write", "file_patch", "spawn_agent", "message", "search", "replace")
+    private val COMPLETED_MASK_TAGS = listOf("thought", "plan", "file_write", "file_patch", "spawn_agent", "message")
 
     fun parse(rawOutput: String): ParsedXmlTurn {
         val text = rawOutput.replace("\r\n", "\n")
         val commands = mutableListOf<XmlToolCommand>()
         val messages = mutableListOf<String>()
         var planText: String? = null
+        var thoughtText: String? = null
+
+        // 0. <thought>...</thought> (hidden from chat bubble)
+        Regex("(?s)<thought\\b[^>]*>(.*?)</thought>").findAll(text).forEach { m ->
+            val t = m.groupValues[1].trim()
+            if (t.isNotBlank()) {
+                thoughtText = t
+                commands.add(XmlToolCommand.Thought(t))
+            }
+        }
 
         // 1. <plan>...</plan>
         Regex("(?s)<plan\\b[^>]*>(.*?)</plan>").findAll(text).forEach { m ->
@@ -67,7 +84,7 @@ object XmlProtocolParser {
             }
         }
 
-        // 3. <history_read commit="commit-1" />
+        // 3. <history_read commit="commit-1" /> (or commit="list")
         Regex("<history_read\\b([^>]*)/?>").findAll(text).forEach { m ->
             val attrs = parseAttributes(m.groupValues[1])
             val commit = attrs["commit"].orEmpty().trim()
@@ -76,7 +93,18 @@ object XmlProtocolParser {
             }
         }
 
-        // 4. <file_move from="..." to="..." />
+        // 4. <web_open url="https://..." start="1" end="300" />
+        Regex("<web_open\\b([^>]*)/?>").findAll(text).forEach { m ->
+            val attrs = parseAttributes(m.groupValues[1])
+            val url = attrs["url"].orEmpty().trim()
+            if (url.isNotBlank()) {
+                val start = attrs["start"]?.toIntOrNull()?.coerceAtLeast(1) ?: 1
+                val end = attrs["end"]?.toIntOrNull()?.coerceAtLeast(start) ?: (start + 299)
+                commands.add(XmlToolCommand.WebOpen(url, start, end))
+            }
+        }
+
+        // 5. <file_move from="..." to="..." />
         Regex("<file_move\\b([^>]*)/?>").findAll(text).forEach { m ->
             val attrs = parseAttributes(m.groupValues[1])
             val from = attrs["from"].orEmpty().trim()
@@ -86,7 +114,17 @@ object XmlProtocolParser {
             }
         }
 
-        // 5. <file_delete path="..." />
+        // 6. <file_copy from="..." to="..." />
+        Regex("<file_copy\\b([^>]*)/?>").findAll(text).forEach { m ->
+            val attrs = parseAttributes(m.groupValues[1])
+            val from = attrs["from"].orEmpty().trim()
+            val to = attrs["to"].orEmpty().trim()
+            if (from.isNotBlank() && to.isNotBlank()) {
+                commands.add(XmlToolCommand.FileCopy(from, to))
+            }
+        }
+
+        // 7. <file_delete path="..." />
         Regex("<file_delete\\b([^>]*)/?>").findAll(text).forEach { m ->
             val attrs = parseAttributes(m.groupValues[1])
             val path = attrs["path"].orEmpty().trim()
@@ -95,7 +133,7 @@ object XmlProtocolParser {
             }
         }
 
-        // 6. <file_write path="...">raw code</file_write>
+        // 8. <file_write path="...">raw code</file_write>
         Regex("(?s)<file_write\\b([^>]*)>(.*?)</file_write>").findAll(text).forEach { m ->
             val attrs = parseAttributes(m.groupValues[1])
             val path = attrs["path"].orEmpty().trim()
@@ -105,7 +143,7 @@ object XmlProtocolParser {
             }
         }
 
-        // 7. <file_patch path="..."><search>...</search><replace>...</replace></file_patch>
+        // 9. <file_patch path="..."><search>...</search><replace>...</replace></file_patch>
         Regex("(?s)<file_patch\\b([^>]*)>(.*?)</file_patch>").findAll(text).forEach { m ->
             val attrs = parseAttributes(m.groupValues[1])
             val path = attrs["path"].orEmpty().trim()
@@ -123,7 +161,7 @@ object XmlProtocolParser {
             }
         }
 
-        // 8. <spawn_agent id="w1" tier="WORKER" target_file="...">prompt</spawn_agent>
+        // 10. <spawn_agent id="w1" tier="WORKER" target_file="...">prompt</spawn_agent>
         Regex("(?s)<spawn_agent\\b([^>]*)>(.*?)</spawn_agent>").findAll(text).forEach { m ->
             val attrs = parseAttributes(m.groupValues[1])
             val id = attrs["id"].orEmpty().trim().ifBlank { "w${commands.size + 1}" }
@@ -140,7 +178,7 @@ object XmlProtocolParser {
             }
         }
 
-        // 9. <message>...</message>
+        // 11. <message>...</message>
         Regex("(?s)<message\\b[^>]*>(.*?)</message>").findAll(text).forEach { m ->
             val msg = m.groupValues[1].trim()
             if (msg.isNotBlank()) {
@@ -149,13 +187,13 @@ object XmlProtocolParser {
             }
         }
 
-        // Fallback plain message if model replied without XML tags at all
+        // Fallback plain message if model replied without any XML tags
         if (messages.isEmpty() && commands.isEmpty() && text.isNotBlank()) {
-            val cleaned = text.trim()
-            messages.add(cleaned)
+            messages.add(text.trim())
         }
 
         return ParsedXmlTurn(
+            thought = thoughtText,
             plan = planText,
             commands = commands,
             userMessages = messages,
@@ -164,8 +202,8 @@ object XmlProtocolParser {
     }
 
     /**
-     * Detects mid-stream cutoff via finish_reason == "length", unclosed structural XML tags,
-     * or odd triple-backtick fences.
+     * Masks completed XML blocks and inline backtick prose with spaces (preserving 1:1 character offsets),
+     * then checks for unclosed structural tags, odd triple-backtick fences, or `finish_reason == "length"`.
      */
     fun isOutputTruncated(rawOutput: String, finishReason: String): Boolean {
         if (finishReason.equals("length", ignoreCase = true) ||
@@ -174,48 +212,69 @@ object XmlProtocolParser {
             return true
         }
         val text = rawOutput.replace("\r\n", "\n")
-        for (tag in UNCLOSED_TAGS) {
-            val openCount = Regex("<$tag\\b[^>]*>").findAll(text).count()
-            val closeCount = Regex("</$tag>").findAll(text).count()
-            if (openCount > closeCount) return true
+        val masked = maskCompletedRegionsWithSpaces(text)
+
+        for (tag in STRUCTURAL_TAGS) {
+            if (Regex("<$tag\\b[^>]*>").containsMatchIn(masked)) {
+                return true
+            }
         }
-        val fenceCount = Regex("```").findAll(text).count()
+        val fenceCount = Regex("```").findAll(masked).count()
         if (fenceCount % 2 != 0) return true
         return false
     }
 
     /**
-     * Stitches a continuation chunk onto accumulated partial output using either:
-     * 1. Unclosed-tag restart detection (if model restated the opening tag), or
-     * 2. Longest suffix/prefix overlap deduplication.
+     * Masks completed XML blocks and inline single-backtick code spans with spaces while keeping 1:1 offsets.
+     */
+    internal fun maskCompletedRegionsWithSpaces(text: String): String {
+        val chars = text.toCharArray()
+        for (tag in COMPLETED_MASK_TAGS) {
+            Regex("(?s)<$tag\\b[^>]*>.*?</$tag>").findAll(text).forEach { match ->
+                for (i in match.range) chars[i] = ' '
+            }
+        }
+        val afterBlocks = String(chars)
+        // Mask inline backtick prose like `<file_write>` so mentions in prose aren't flagged as unclosed tags
+        Regex("`[^`\\n]+`").findAll(afterBlocks).forEach { match ->
+            for (i in match.range) chars[i] = ' '
+        }
+        return String(chars)
+    }
+
+    /**
+     * Stitches continuation chunks via 3 strategies:
+     * 1. Unclosed-tag restart (if nextChunk restarts the unclosed opening tag)
+     * 2. Suffix/prefix overlap deduplication (min(prev, next, 800) down to 6 chars)
+     * 3. Direct lossless concatenation
      */
     fun stitchContinuation(accumulated: String, nextChunk: String): String {
         if (accumulated.isBlank()) return nextChunk
         if (nextChunk.isBlank()) return accumulated
 
         val trimmedNext = nextChunk.trimStart('\n')
+        val masked = maskCompletedRegionsWithSpaces(accumulated)
 
-        // Check if model restarted an unclosed tag
-        for (tag in listOf("file_write", "file_patch", "spawn_agent")) {
-            val openRegex = Regex("<$tag\\b[^>]*>")
-            val opens = openRegex.findAll(accumulated).toList()
-            val closes = Regex("</$tag>").findAll(accumulated).count()
-            if (opens.size > closes) {
-                val lastOpen = opens.last()
-                if (trimmedNext.startsWith(lastOpen.value)) {
-                    return accumulated.substring(0, lastOpen.range.first) + trimmedNext
+        // Strategy 1: Unclosed-tag restart detection
+        for (tag in listOf("file_write", "file_patch", "spawn_agent", "message")) {
+            val openMatch = Regex("<$tag\\b[^>]*>").findAll(masked).lastOrNull()
+            if (openMatch != null) {
+                val originalOpeningTag = accumulated.substring(openMatch.range)
+                if (trimmedNext.startsWith(originalOpeningTag)) {
+                    return accumulated.substring(0, openMatch.range.first) + trimmedNext
                 }
             }
         }
 
-        // Suffix/prefix overlap deduplication (up to 240 chars)
-        val maxOverlap = minOf(240, accumulated.length, nextChunk.length)
-        for (len in maxOverlap downTo 12) {
+        // Strategy 2: Suffix/prefix overlap deduplication (up to 800 chars down to 6 chars)
+        val maxOverlap = minOf(800, accumulated.length, nextChunk.length)
+        for (len in maxOverlap downTo 6) {
             if (accumulated.endsWith(nextChunk.substring(0, len))) {
                 return accumulated + nextChunk.substring(len)
             }
         }
 
+        // Strategy 3: Direct lossless concatenation
         return accumulated + nextChunk
     }
 

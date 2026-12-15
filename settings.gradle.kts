@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "RNA"
+rootProject.name = "ApkKilnStudio"
 
 include(":app")

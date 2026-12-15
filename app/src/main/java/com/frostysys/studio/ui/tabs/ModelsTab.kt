@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDone
@@ -33,6 +34,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -49,6 +51,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -56,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import com.frostysys.studio.ai.ModelSmartnessTier
 import com.frostysys.studio.ai.ProviderConfig
 import com.frostysys.studio.ai.ProviderKind
+import com.frostysys.studio.build.GitHubActionsBuilder
 import com.frostysys.studio.ui.StudioUiState
 import com.frostysys.studio.ui.StudioViewModel
 import com.frostysys.studio.ui.theme.MonoFontFamily
@@ -69,7 +74,7 @@ fun ModelsTab(
     val freeProviders = remember(state.providers) { state.providers.filter { it.kind.isFreeZeroKey } }
     val byokAndLocalProviders = remember(state.providers) { state.providers.filterNot { it.kind.isFreeZeroKey } }
     val routingOptions = remember(state.providers) {
-        listOf("auto_free" to "Auto Free Pool (Bayesian + 1.6s Hedge)") +
+        listOf("auto_free" to "Auto Free Pool") +
             state.providers.map { it.kind.id to "${it.kind.displayName} (${it.modelId.substringAfterLast('/')})" }
     }
 
@@ -80,12 +85,6 @@ fun ModelsTab(
     ) {
         item {
             Text("Models & Keys", style = MaterialTheme.typography.headlineMedium)
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = "Zero-key free routing, BYOK APIs, Local Ollama/LAN endpoints & GitHub PAT vault",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
         }
 
         // Smartness-Tier Routing Card
@@ -95,21 +94,18 @@ fun ModelsTab(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Rounded.AutoAwesome, null, tint = MaterialTheme.colorScheme.primary)
                         Spacer(Modifier.width(8.dp))
-                        Text("Smartness-Tier Routing", style = MaterialTheme.typography.titleMedium)
+                        Text("Tier Routing", style = MaterialTheme.typography.titleMedium)
                     }
                     Spacer(Modifier.height(6.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Single-Model Repeat Mode", style = MaterialTheme.typography.titleSmall)
-                            Text(
-                                text = "Route all tiers to one active model (ideal for local Ollama)",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
+                        Text(
+                            text = "Single-Model Mode",
+                            style = MaterialTheme.typography.titleSmall,
+                            modifier = Modifier.weight(1f)
+                        )
                         Switch(
                             checked = state.tierRouting.singleModelRepeatMode,
                             onCheckedChange = { checked ->
@@ -117,10 +113,10 @@ fun ModelsTab(
                             }
                         )
                     }
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(8.dp))
                     if (state.tierRouting.singleModelRepeatMode) {
                         TierDropdownSelector(
-                            label = "Single Active Model",
+                            label = "Active Model",
                             selectedId = state.tierRouting.singleModelProviderId,
                             options = routingOptions,
                             onSelect = { id ->
@@ -129,7 +125,7 @@ fun ModelsTab(
                         )
                     } else {
                         TierDropdownSelector(
-                            label = "${ModelSmartnessTier.ARCHITECT.label} (Plan, Wiring & Auto-Heal)",
+                            label = ModelSmartnessTier.ARCHITECT.badge,
                             selectedId = state.tierRouting.architectProviderId,
                             options = routingOptions,
                             onSelect = { id ->
@@ -138,7 +134,7 @@ fun ModelsTab(
                         )
                         Spacer(Modifier.height(8.dp))
                         TierDropdownSelector(
-                            label = "${ModelSmartnessTier.BUILDER.label} (Single Feature Screens <=180 lines)",
+                            label = ModelSmartnessTier.BUILDER.badge,
                             selectedId = state.tierRouting.builderProviderId,
                             options = routingOptions,
                             onSelect = { id ->
@@ -147,7 +143,7 @@ fun ModelsTab(
                         )
                         Spacer(Modifier.height(8.dp))
                         TierDropdownSelector(
-                            label = "${ModelSmartnessTier.WORKER.label} (Isolated Theme/XML/Patch Sub-Agents)",
+                            label = ModelSmartnessTier.WORKER.badge,
                             selectedId = state.tierRouting.workerProviderId,
                             options = routingOptions,
                             onSelect = { id ->
@@ -159,25 +155,18 @@ fun ModelsTab(
             }
         }
 
-        // GitHub Connection Card (Android Keystore AES-256-GCM)
+        // GitHub Connection Card with 2-Tap PAT Deep Link
         item {
             GitHubConnectionCard(state = state, viewModel = viewModel)
         }
 
-        // Zero-Key Free Providers Section
+        // Zero-Key Free Providers
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Zero-Key Free Providers", style = MaterialTheme.typography.titleLarge)
-                    Text(
-                        text = "Bayesian/EWMA reliability scorer + 1,600ms hedged fast-start race",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+                Text("Zero-Key Free", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
                 TextButton(onClick = { viewModel.resetFreeReliabilityScores() }) {
                     Icon(Icons.Rounded.Refresh, null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
@@ -190,30 +179,25 @@ fun ModelsTab(
             ProviderConfigCard(
                 config = config,
                 isFetching = state.fetchingModelsProviderId == config.kind.id,
-                onUpdate = { enabled, url, model, key ->
-                    viewModel.updateProvider(config.kind, enabled, url, model, key)
+                onUpdate = { enabled, url, model, key, tier, clearTier ->
+                    viewModel.updateProvider(config.kind, enabled, url, model, key, tier, clearTier)
                 },
                 onFetchModels = { viewModel.fetchModels(config.kind) }
             )
         }
 
-        // BYOK & Local Presets Section
+        // BYOK & Local Presets
         item {
             Spacer(Modifier.height(4.dp))
-            Text("BYOK & Local Endpoints", style = MaterialTheme.typography.titleLarge)
-            Text(
-                text = "Keys encrypted at rest with Android Keystore AES-256-GCM",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Text("BYOK & Local", style = MaterialTheme.typography.titleLarge)
         }
 
         items(byokAndLocalProviders, key = { it.kind.id }) { config ->
             ProviderConfigCard(
                 config = config,
                 isFetching = state.fetchingModelsProviderId == config.kind.id,
-                onUpdate = { enabled, url, model, key ->
-                    viewModel.updateProvider(config.kind, enabled, url, model, key)
+                onUpdate = { enabled, url, model, key, tier, clearTier ->
+                    viewModel.updateProvider(config.kind, enabled, url, model, key, tier, clearTier)
                 },
                 onFetchModels = { viewModel.fetchModels(config.kind) }
             )
@@ -226,7 +210,14 @@ fun ModelsTab(
 private fun ProviderConfigCard(
     config: ProviderConfig,
     isFetching: Boolean,
-    onUpdate: (enabled: Boolean?, baseUrl: String?, modelId: String?, apiKey: String?) -> Unit,
+    onUpdate: (
+        enabled: Boolean?,
+        baseUrl: String?,
+        modelId: String?,
+        apiKey: String?,
+        tierOverride: ModelSmartnessTier?,
+        clearTierOverride: Boolean
+    ) -> Unit,
     onFetchModels: () -> Unit
 ) {
     var modelInput by remember(config.kind.id, config.modelId) { mutableStateOf(config.modelId) }
@@ -239,52 +230,73 @@ private fun ProviderConfigCard(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(config.kind.displayName, style = MaterialTheme.typography.titleMedium)
-                        Spacer(Modifier.width(8.dp))
-                        if (config.kind.isFreeZeroKey) {
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = MaterialTheme.colorScheme.secondaryContainer
-                            ) {
-                                Text(
-                                    text = "${config.reliabilityScore}% rel",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                                )
-                            }
-                        } else if (config.hasApiKey) {
-                            Icon(
-                                Icons.Rounded.Lock,
-                                contentDescription = "Encrypted key saved",
-                                tint = Color(0xFF4ADE80),
-                                modifier = Modifier.size(16.dp)
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = config.kind.displayName,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (config.kind.isFreeZeroKey) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer
+                        ) {
+                            Text(
+                                text = "${config.reliabilityScore}%",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                             )
                         }
+                    } else if (config.hasApiKey) {
+                        Icon(
+                            Icons.Rounded.Lock,
+                            contentDescription = "Key saved",
+                            tint = Color(0xFF4ADE80),
+                            modifier = Modifier.size(16.dp)
+                        )
                     }
-                    Text(
-                        text = if (config.kind.isFreeZeroKey) "Zero-key anonymous free tier"
-                        else if (config.kind.isLocalPreset) "Local LAN / On-device OpenAI-compatible server"
-                        else "Encrypted BYOK endpoint",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                 }
                 Switch(
                     checked = config.enabled,
-                    onCheckedChange = { onUpdate(it, null, null, null) }
+                    onCheckedChange = { onUpdate(it, null, null, null, null, false) }
                 )
             }
 
+            // Smartness Tier Override Chips
+            Spacer(Modifier.height(6.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                ModelSmartnessTier.entries.forEach { tier ->
+                    val selected = config.assignedTier == tier
+                    FilterChip(
+                        selected = selected,
+                        onClick = {
+                            if (selected && config.hasManualTierOverride) {
+                                onUpdate(null, null, null, null, null, true)
+                            } else {
+                                onUpdate(null, null, null, null, tier, false)
+                            }
+                        },
+                        label = { Text(tier.badge, style = MaterialTheme.typography.labelSmall) }
+                    )
+                }
+            }
+
             if (!config.kind.isFreeZeroKey && (config.kind.isLocalPreset || config.kind == ProviderKind.CUSTOM)) {
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
                     value = baseUrlInput,
                     onValueChange = {
                         baseUrlInput = it
-                        onUpdate(null, it, null, null)
+                        onUpdate(null, it, null, null, null, false)
                     },
                     label = { Text("Base URL") },
                     singleLine = true,
@@ -294,7 +306,7 @@ private fun ProviderConfigCard(
             }
 
             if (!config.kind.isFreeZeroKey && (config.kind.requiresApiKey || config.kind == ProviderKind.CUSTOM)) {
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(8.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -304,7 +316,7 @@ private fun ProviderConfigCard(
                         value = apiKeyInput,
                         onValueChange = { apiKeyInput = it },
                         label = {
-                            Text(if (config.hasApiKey) "API Key saved (paste to replace)" else "API Key")
+                            Text(if (config.hasApiKey) "API Key saved" else "API Key")
                         },
                         singleLine = true,
                         visualTransformation = PasswordVisualTransformation(),
@@ -314,7 +326,7 @@ private fun ProviderConfigCard(
                     FilledTonalButton(
                         onClick = {
                             if (apiKeyInput.isNotBlank()) {
-                                onUpdate(true, null, null, apiKeyInput)
+                                onUpdate(true, null, null, apiKeyInput, null, false)
                                 apiKeyInput = ""
                             }
                         },
@@ -326,7 +338,7 @@ private fun ProviderConfigCard(
                 }
             }
 
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(8.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -336,9 +348,9 @@ private fun ProviderConfigCard(
                     value = modelInput,
                     onValueChange = {
                         modelInput = it
-                        onUpdate(null, null, it, null)
+                        onUpdate(null, null, it, null, null, false)
                     },
-                    label = { Text("Editable Model ID") },
+                    label = { Text("Model ID") },
                     singleLine = true,
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(14.dp)
@@ -347,7 +359,8 @@ private fun ProviderConfigCard(
                     onClick = onFetchModels,
                     enabled = !isFetching,
                     shape = RoundedCornerShape(14.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp)
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp),
+                    modifier = Modifier.testTag("fetch_models_${config.kind.id}")
                 ) {
                     if (isFetching) {
                         CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
@@ -369,7 +382,7 @@ private fun ProviderConfigCard(
                         AssistChip(
                             onClick = {
                                 modelInput = id
-                                onUpdate(null, null, id, null)
+                                onUpdate(null, null, id, null, null, false)
                             },
                             label = {
                                 Text(
@@ -392,6 +405,7 @@ private fun GitHubConnectionCard(
     state: StudioUiState,
     viewModel: StudioViewModel
 ) {
+    val uriHandler = LocalUriHandler.current
     val gh = state.gitHubState
     var patInput by remember { mutableStateOf("") }
     var repoInput by remember(gh.repoName) { mutableStateOf(gh.repoName) }
@@ -407,7 +421,7 @@ private fun GitHubConnectionCard(
                 )
                 Spacer(Modifier.width(8.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("GitHub Cloud Build Vault", style = MaterialTheme.typography.titleMedium)
+                    Text("GitHub Connection", style = MaterialTheme.typography.titleMedium)
                     Text(
                         text = gh.statusMessage,
                         style = MaterialTheme.typography.bodySmall,
@@ -420,15 +434,26 @@ private fun GitHubConnectionCard(
             }
 
             Spacer(Modifier.height(10.dp))
+            OutlinedButton(
+                onClick = { runCatching { uriHandler.openUri(GitHubActionsBuilder.PAT_CREATION_DEEP_LINK) } },
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth().testTag("github_generate_pat_button")
+            ) {
+                Icon(Icons.AutoMirrored.Rounded.OpenInNew, null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Generate GitHub PAT (repo + workflow)")
+            }
+
+            Spacer(Modifier.height(10.dp))
             OutlinedTextField(
                 value = patInput,
                 onValueChange = { patInput = it },
                 label = {
-                    Text(if (gh.hasPat) "GitHub PAT saved (paste to update)" else "GitHub PAT (repo + workflow scopes)")
+                    Text(if (gh.hasPat) "PAT saved (paste to replace)" else "GitHub PAT")
                 },
                 visualTransformation = PasswordVisualTransformation(),
                 singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().testTag("github_pat_input"),
                 shape = RoundedCornerShape(14.dp)
             )
             Spacer(Modifier.height(8.dp))
@@ -439,7 +464,7 @@ private fun GitHubConnectionCard(
                 OutlinedTextField(
                     value = repoInput,
                     onValueChange = { repoInput = it },
-                    label = { Text("Target Repo") },
+                    label = { Text("Repo") },
                     singleLine = true,
                     modifier = Modifier.weight(1.4f),
                     shape = RoundedCornerShape(14.dp)
@@ -465,7 +490,7 @@ private fun GitHubConnectionCard(
                         patInput = ""
                     },
                     shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).testTag("github_save_verify_button")
                 ) {
                     Icon(Icons.Rounded.CheckCircle, null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
@@ -477,7 +502,7 @@ private fun GitHubConnectionCard(
                         enabled = !state.isSettingUpKeystore,
                         shape = RoundedCornerShape(14.dp)
                     ) {
-                        Text(if (gh.hasPersistentKeystore) "Rotate Key" else "1-Tap Keystore")
+                        Text(if (gh.hasPersistentKeystore) "Rotate Key" else "1-Tap Key")
                     }
                     TextButton(onClick = { viewModel.disconnectGitHub() }) {
                         Text("Clear", color = MaterialTheme.colorScheme.error)

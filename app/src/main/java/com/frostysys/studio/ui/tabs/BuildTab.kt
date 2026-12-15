@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -43,11 +44,14 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -65,6 +69,7 @@ fun BuildTab(
     state: StudioUiState,
     viewModel: StudioViewModel
 ) {
+    val uriHandler = LocalUriHandler.current
     val build = state.buildState
     val isBusy = build.status in setOf(
         BuildStatus.PUSHING,
@@ -92,39 +97,34 @@ fun BuildTab(
     ) {
         item {
             Text(
-                text = "Build & Preview",
+                text = "Build",
                 style = MaterialTheme.typography.headlineMedium
             )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = "Dual APK compiler: GitHub Actions Cloud or On-Device Local toolchain",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(12.dp))
 
-            // Expressive Segmented Mode Switcher
             SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                 SegmentedButton(
                     selected = build.mode == BuildMode.GITHUB_CLOUD,
                     onClick = { viewModel.setBuildMode(BuildMode.GITHUB_CLOUD) },
                     shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
-                    icon = { Icon(Icons.Rounded.CloudUpload, null, modifier = Modifier.size(18.dp)) }
+                    icon = { Icon(Icons.Rounded.CloudUpload, null, modifier = Modifier.size(18.dp)) },
+                    modifier = Modifier.testTag("build_mode_cloud_segment")
                 ) {
-                    Text("GitHub Cloud")
+                    Text("Cloud Build")
                 }
                 SegmentedButton(
                     selected = build.mode == BuildMode.ON_DEVICE_LOCAL,
                     onClick = { viewModel.setBuildMode(BuildMode.ON_DEVICE_LOCAL) },
                     shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
-                    icon = { Icon(Icons.Rounded.Smartphone, null, modifier = Modifier.size(18.dp)) }
+                    icon = { Icon(Icons.Rounded.Smartphone, null, modifier = Modifier.size(18.dp)) },
+                    modifier = Modifier.testTag("build_mode_local_segment")
                 ) {
-                    Text("On-Device Local")
+                    Text("Local Build")
                 }
             }
         }
 
-        // Mode-Specific Config & Action Card
+        // Mode-Specific Action Card
         item {
             ElevatedCard(shape = RoundedCornerShape(26.dp), modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(18.dp)) {
@@ -134,15 +134,14 @@ fun BuildTab(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Mode A · GitHub Actions Cloud",
-                                    style = MaterialTheme.typography.titleMedium
-                                )
-                                Text(
-                                    text = state.gitHubState.statusMessage,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                Text("GitHub Actions", style = MaterialTheme.typography.titleMedium)
+                                if (state.gitHubState.username.isNotBlank()) {
+                                    Text(
+                                        text = "${state.gitHubState.username}/${state.gitHubState.repoName}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
@@ -156,21 +155,30 @@ fun BuildTab(
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(
-                                        Icons.Rounded.VerifiedUser,
-                                        null,
-                                        modifier = Modifier.size(14.dp)
-                                    )
+                                    Icon(Icons.Rounded.VerifiedUser, null, modifier = Modifier.size(14.dp))
                                     Spacer(Modifier.width(4.dp))
                                     Text(
-                                        text = if (state.gitHubState.hasPersistentKeystore) "Persistent Key" else "Ephemeral Key",
+                                        text = if (state.gitHubState.hasPersistentKeystore) "Persistent Signing Active" else "Temporary Test Key",
                                         style = MaterialTheme.typography.labelSmall
                                     )
                                 }
                             }
                         }
 
-                        Spacer(Modifier.height(14.dp))
+                        val linkUrl = build.runHtmlUrl ?: state.gitHubState.repoHtmlUrl.takeIf { it.isNotBlank() }
+                        if (linkUrl != null) {
+                            Spacer(Modifier.height(6.dp))
+                            TextButton(
+                                onClick = { runCatching { uriHandler.openUri(linkUrl) } },
+                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)
+                            ) {
+                                Icon(Icons.AutoMirrored.Rounded.OpenInNew, null, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(5.dp))
+                                Text(if (build.runHtmlUrl != null) "Open Workflow Run" else "Open Repository")
+                            }
+                        }
+
+                        Spacer(Modifier.height(10.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -179,14 +187,14 @@ fun BuildTab(
                                 onClick = {
                                     if (!state.gitHubState.hasPat) {
                                         viewModel.selectTab(StudioTabDestination.MODELS)
-                                        viewModel.showMessage("Add your GitHub PAT in Models & Keys first.")
+                                        viewModel.showMessage("Add your GitHub PAT in Models.")
                                     } else {
                                         viewModel.startApkBuild(BuildMode.GITHUB_CLOUD, jumpToBuildTab = false)
                                     }
                                 },
                                 enabled = !isBusy,
                                 shape = RoundedCornerShape(16.dp),
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier.weight(1f).testTag("cloud_build_start_button")
                             ) {
                                 if (isBusy) {
                                     CircularProgressIndicator(
@@ -198,41 +206,27 @@ fun BuildTab(
                                     Icon(Icons.Rounded.PlayArrow, null, modifier = Modifier.size(18.dp))
                                 }
                                 Spacer(Modifier.width(6.dp))
-                                Text(if (state.gitHubState.hasPat) "Build Signed APK" else "Connect GitHub")
+                                Text(if (state.gitHubState.hasPat) "Build APK" else "Connect GitHub")
                             }
 
                             if (state.gitHubState.hasPat && !state.gitHubState.hasPersistentKeystore) {
                                 FilledTonalButton(
                                     onClick = { viewModel.triggerPersistentKeystoreWorkflow() },
                                     enabled = !state.isSettingUpKeystore && !isBusy,
-                                    shape = RoundedCornerShape(16.dp)
+                                    shape = RoundedCornerShape(16.dp),
+                                    modifier = Modifier.testTag("enable_persistent_signing_button")
                                 ) {
                                     Icon(Icons.Rounded.Key, null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
-                                    Text(if (state.isSettingUpKeystore) "Setting up..." else "1-Tap Keystore")
+                                    Text(if (state.isSettingUpKeystore) "Setting up..." else "Enable Persistent Signing")
                                 }
                             }
                         }
                     } else {
                         val tc = state.localToolchain
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Mode B · On-Device Local Builder",
-                                    style = MaterialTheme.typography.titleMedium
-                                )
-                                Text(
-                                    text = "Offline incremental pipeline: aapt2 -> kotlinc -> d8 -> apksigner",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
+                        Text("On-Device Compiler", style = MaterialTheme.typography.titleMedium)
 
-                        Spacer(Modifier.height(12.dp))
+                        Spacer(Modifier.height(10.dp))
                         if (tc != null) {
                             FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -241,12 +235,14 @@ fun BuildTab(
                                 ToolchainBadge("aapt2", tc.hasAapt2)
                                 ToolchainBadge("kotlinc", tc.hasKotlinc)
                                 ToolchainBadge("d8", tc.hasD8)
+                                ToolchainBadge("zipalign", tc.hasZipalign)
+                                ToolchainBadge("apksigner", tc.hasApksigner)
                                 ToolchainBadge("android.jar", tc.hasAndroidJar)
                                 ToolchainBadge("local_release.p12", tc.hasLocalKeystore)
                             }
                             Spacer(Modifier.height(8.dp))
                             Text(
-                                text = "SDK dir: ${tc.sdkDir}\nKeystore SHA-256: ${tc.keystoreFingerprint}",
+                                text = "SDK: ${tc.sdkDir}\nKey: ${tc.keystoreFingerprint}",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontFamily = MonoFontFamily,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -262,7 +258,7 @@ fun BuildTab(
                                 onClick = { viewModel.startApkBuild(BuildMode.ON_DEVICE_LOCAL, jumpToBuildTab = false) },
                                 enabled = !isBusy,
                                 shape = RoundedCornerShape(16.dp),
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier.weight(1f).testTag("local_build_start_button")
                             ) {
                                 Icon(Icons.Rounded.Build, null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
@@ -281,31 +277,29 @@ fun BuildTab(
                         }
                     }
 
-                    // 1-Tap Install APK CTA when build succeeded
                     if (build.status == BuildStatus.SUCCEEDED && !build.outputApkPath.isNullOrBlank()) {
                         Spacer(Modifier.height(12.dp))
                         FilledTonalButton(
                             onClick = { viewModel.installBuiltApk() },
                             shape = RoundedCornerShape(18.dp),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier.fillMaxWidth().testTag("install_apk_button")
                         ) {
                             Icon(Icons.Rounded.InstallMobile, null)
                             Spacer(Modifier.width(8.dp))
-                            Text("Install Signed APK (PackageInstaller)")
+                            Text("Install APK")
                         }
                     }
 
-                    // Compiler Error Self-Healing CTA
                     if (build.status == BuildStatus.FAILED && !build.compilerErrorSummary.isNullOrBlank()) {
                         Spacer(Modifier.height(12.dp))
                         FilledTonalButton(
                             onClick = { viewModel.healBuildErrorWithArchitect() },
                             shape = RoundedCornerShape(18.dp),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier.fillMaxWidth().testTag("auto_fix_compiler_error_button")
                         ) {
                             Icon(Icons.Rounded.AutoFixHigh, null)
                             Spacer(Modifier.width(8.dp))
-                            Text("Auto-Heal Error with Architect")
+                            Text("Auto-Fix Compiler Errors")
                         }
                     }
                 }
@@ -328,9 +322,7 @@ fun BuildTab(
                         )
                         if (build.steps.isNotEmpty()) {
                             Spacer(Modifier.height(10.dp))
-                            build.steps.forEach { step ->
-                                BuildStepRow(step)
-                            }
+                            build.steps.forEach { step -> BuildStepRow(step) }
                         }
                         if (build.logs.isNotEmpty()) {
                             Spacer(Modifier.height(12.dp))
@@ -357,29 +349,16 @@ fun BuildTab(
             }
         }
 
-        // Live Compose Structure & Screen Preview Inspector
+        // Compose Structure Inspector
         item {
             ElevatedCard(shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            Icons.Rounded.Visibility,
-                            null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp)
-                        )
+                        Icon(Icons.Rounded.Visibility, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Compose Architecture Inspector", style = MaterialTheme.typography.titleMedium)
+                        Text("Compose Preview Map", style = MaterialTheme.typography.titleMedium)
                     }
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = "Package: ${state.activeProject?.packageName ?: "com.example.aiapp"} · compileSdk 35 · minSdk 26",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                     Spacer(Modifier.height(10.dp))
-                    Text("Detected @Composable Screens", style = MaterialTheme.typography.labelLarge)
-                    Spacer(Modifier.height(6.dp))
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -398,27 +377,17 @@ fun BuildTab(
                                 )
                             }
                         }
-                    }
-                    if (projectPreviewInfo.second.isNotEmpty()) {
-                        Spacer(Modifier.height(10.dp))
-                        Text("Material 3 Expressive Components", style = MaterialTheme.typography.labelLarge)
-                        Spacer(Modifier.height(6.dp))
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            projectPreviewInfo.second.forEach { widget ->
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = MaterialTheme.colorScheme.secondaryContainer
-                                ) {
-                                    Text(
-                                        text = widget,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                                    )
-                                }
+                        projectPreviewInfo.second.forEach { widget ->
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer
+                            ) {
+                                Text(
+                                    text = widget,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                                )
                             }
                         }
                     }

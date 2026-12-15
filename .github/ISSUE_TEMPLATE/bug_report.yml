@@ -1,62 +1,55 @@
-name: 🐛 Bug Report
-description: Report a crash, D-Pad navigation issue, or unexpected behavior in RNA. TV
+name: Bug Report
+description: Report a crash, XML agent failure, AI routing issue, or APK build error in ApkKiln Studio.
 title: "[Bug]: "
-labels: ["bug"]
+labels: ["bug", "triage"]
 body:
-  - type: markdown
-    attributes:
-      value: |
-        Thanks for taking the time to report an issue! Please check existing issues first to avoid duplicates.
-
   - type: input
-    id: app-version
+    id: app_version
     attributes:
-      label: RNA. TV Version
-      description: Which version of RNA. TV are you running? (Check Controls > Functions > Updates)
-      placeholder: e.g., v3.8
+      label: ApkKiln Studio Version & Flavor
+      placeholder: "e.g., v1.0.0 (github or fdroid)"
     validations:
       required: true
 
   - type: input
-    id: device-model
+    id: device_info
     attributes:
-      label: TV / Streaming Device Model
-      description: What hardware are you running RNA. TV on?
-      placeholder: e.g., Chromecast with Google TV 4K, Nvidia Shield, Mi Box S, Sony Bravia
+      label: Android Version, Device Model & RAM
+      placeholder: "e.g., Android 15, Pixel 8, 8 GB RAM"
     validations:
       required: true
 
   - type: dropdown
-    id: android-version
+    id: ai_provider
     attributes:
-      label: Android TV / Google TV OS Version
+      label: AI Provider
       options:
-        - Android 14+
-        - Android 13
-        - Android 12
-        - Android 11
-        - Android 10 (API 29)
-        - Other / Unsure
+        - Zero-Key Free Router
+        - Google Gemini (BYOK)
+        - OpenAI (BYOK)
+        - OpenRouter (BYOK)
+        - Groq (BYOK)
+        - Ollama (LAN)
+        - Localhost (127.0.0.1)
+        - Custom OpenAI-Compatible
+        - Not Applicable
     validations:
       required: true
 
-  - type: checkboxes
-    id: active-services
+  - type: input
+    id: model_id
     attributes:
-      label: Active Permissions & Services
-      description: Select any RNA. TV system integrations that were enabled when the issue occurred.
-      options:
-        - label: Accessibility Service (Home/Back Button Interception)
-        - label: RNA TV Keyboard (System IME)
-        - label: Display Over Other Apps (AI Agent Overlay)
-        - label: Live Video Wallpaper
-        - label: Performance Mode Enabled
+      label: Model ID & No-Reasoning Setting
+      placeholder: "e.g., gemini-3.5-flash-lite, No Reasoning: ON"
 
-  - type: textarea
-    id: description
+  - type: dropdown
+    id: build_mode
     attributes:
-      label: What Happened?
-      description: Describe the bug clearly, including what you expected to happen instead.
+      label: Build Mode
+      options:
+        - Cloud (GitHub Actions)
+        - On-Device Local Build
+        - Not Applicable
     validations:
       required: true
 
@@ -64,16 +57,16 @@ body:
     id: steps
     attributes:
       label: Steps to Reproduce
-      description: How can we reproduce this using a standard TV remote?
       placeholder: |
-        1. Open Control Panel > ...
-        2. Press D-Pad Down on ...
-        3. App freezes / crashes
+        1. Open Studio tab
+        2. Send prompt "..."
+        3. Tap Build APK
     validations:
       required: true
 
   - type: textarea
     id: logs
     attributes:
-      label: Logs or Screenshots (Optional)
-      description: Paste any relevant `adb logcat` output or drag and drop photos/screenshots of your TV screen here.
+      label: XML Output / Gradle Compiler Error Logs
+      description: Paste any relevant compiler error or failed turn output. Remove API keys or tokens before submitting.
+      render: text

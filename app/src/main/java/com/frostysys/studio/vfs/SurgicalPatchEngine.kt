@@ -2,9 +2,9 @@ package com.frostysys.studio.vfs
 
 /**
  * 2-Tier Surgical Patch Engine:
- * - Tier 1: Exact substring match.
- * - Tier 2: Whitespace-normalized line match with target indentation preservation.
- * Also produces compact unified diff previews for the Files editor.
+ * - Tier 1: Exact LF-normalized substring match.
+ * - Tier 2: Line-trimmed subsequence match with target indentation preservation.
+ * Stores matchedOriginal and appliedReplacement for 1-tap surgical revert, plus diff line stats.
  */
 object SurgicalPatchEngine {
 
@@ -19,6 +19,10 @@ object SurgicalPatchEngine {
         val matchMode: MatchMode,
         val updatedContent: String,
         val diffPreview: String,
+        val matchedOriginal: String = "",
+        val appliedReplacement: String = "",
+        val linesAdded: Int = 0,
+        val linesRemoved: Int = 0,
         val errorMessage: String? = null
     )
 
@@ -49,15 +53,20 @@ object SurgicalPatchEngine {
                 append(normReplace)
                 append(normOrig, exactIndex + normSearch.length, normOrig.length)
             }
+            val (added, removed) = computeLineStats(normSearch, normReplace)
             return PatchOutcome(
                 success = true,
                 matchMode = MatchMode.EXACT,
                 updatedContent = updated,
-                diffPreview = generateUnifiedDiff(normSearch, normReplace)
+                diffPreview = generateUnifiedDiff(normSearch, normReplace),
+                matchedOriginal = normSearch,
+                appliedReplacement = normReplace,
+                linesAdded = added,
+                linesRemoved = removed
             )
         }
 
-        // Tier 2: Whitespace-normalized line sequence match with indentation alignment
+        // Tier 2: Line-trimmed subsequence match with indentation alignment
         val origLines = normOrig.split("\n")
         val searchLines = normSearch.split("\n")
         val replaceLines = normReplace.split("\n")
@@ -73,25 +82,10 @@ object SurgicalPatchEngine {
                     }
                 }
                 if (allMatched) {
-                    val targetIndent = leadingWhitespace(
-                        origLines.subList(startIdx, startIdx + searchLines.size)
-                            .firstOrNull { it.isNotBlank() }.orEmpty()
-                    )
-                    val searchIndent = leadingWhitespace(
-                        searchLines.firstOrNull { it.isNotBlank() }.orEmpty()
-                    )
-                    val alignedReplace = replaceLines.map { line ->
-                        if (line.isBlank()) {
-                            ""
-                        } else {
-                            val stripped = if (searchIndent.isNotEmpty() && line.startsWith(searchIndent)) {
-                                line.removePrefix(searchIndent)
-                            } else {
-                                line
-                            }
-                            targetIndent + stripped
-                        }
-                    }
+                    val matchedSlice = origLines.subList(startIdx, startIdx + searchLines.size)
+                    val alignedReplace = alignIndentation(matchedSlice, searchLines, replaceLines)
+                    val alignedReplacementText = alignedReplace.joinToString("\n")
+                    val matchedOriginalSnippet = matchedSlice.joinToString("\n")
 
                     val merged = buildList {
                         addAll(origLines.subList(0, startIdx))
@@ -99,14 +93,16 @@ object SurgicalPatchEngine {
                         addAll(origLines.subList(startIdx + searchLines.size, origLines.size))
                     }
                     val updated = merged.joinToString("\n")
-                    val matchedOriginalSnippet = origLines
-                        .subList(startIdx, startIdx + searchLines.size)
-                        .joinToString("\n")
+                    val (added, removed) = computeLineStats(matchedOriginalSnippet, alignedReplacementText)
                     return PatchOutcome(
                         success = true,
                         matchMode = MatchMode.WHITESPACE_NORMALIZED,
                         updatedContent = updated,
-                        diffPreview = generateUnifiedDiff(matchedOriginalSnippet, alignedReplace.joinToString("\n"))
+                        diffPreview = generateUnifiedDiff(matchedOriginalSnippet, alignedReplacementText),
+                        matchedOriginal = matchedOriginalSnippet,
+                        appliedReplacement = alignedReplacementText,
+                        linesAdded = added,
+                        linesRemoved = removed
                     )
                 }
             }
@@ -121,6 +117,43 @@ object SurgicalPatchEngine {
         )
     }
 
+    fun revertAppliedPatch(
+        currentContent: String,
+        appliedReplacement: String,
+        matchedOriginal: String
+    ): PatchOutcome {
+        return applyPatch(
+            originalContent = currentContent,
+            searchBlock = appliedReplacement,
+            replaceBlock = matchedOriginal
+        )
+    }
+
+    fun alignIndentation(
+        matchedOriginalLines: List<String>,
+        searchLines: List<String>,
+        replaceLines: List<String>
+    ): List<String> {
+        val targetIndent = leadingWhitespace(
+            matchedOriginalLines.firstOrNull { it.isNotBlank() }.orEmpty()
+        )
+        val searchIndent = leadingWhitespace(
+            searchLines.firstOrNull { it.isNotBlank() }.orEmpty()
+        )
+        return replaceLines.map { line ->
+            if (line.isBlank()) {
+                ""
+            } else {
+                val stripped = if (searchIndent.isNotEmpty() && line.startsWith(searchIndent)) {
+                    line.removePrefix(searchIndent)
+                } else {
+                    line
+                }
+                targetIndent + stripped
+            }
+        }
+    }
+
     fun generateUnifiedDiff(before: String, after: String): String {
         val oldLines = before.replace("\r\n", "\n").lines()
         val newLines = after.replace("\r\n", "\n").lines()
@@ -128,6 +161,23 @@ object SurgicalPatchEngine {
             oldLines.forEach { appendLine("- $it") }
             newLines.forEach { appendLine("+ $it") }
         }.trimEnd()
+    }
+
+    private fun computeLineStats(before: String, after: String): Pair<Int, Int> {
+        val oldLines = if (before.isEmpty()) emptyList() else before.split("\n")
+        val newLines = if (after.isEmpty()) emptyList() else after.split("\n")
+        val oldSet = oldLines.groupingBy { it }.eachCount().toMutableMap()
+        var unchanged = 0
+        for (line in newLines) {
+            val count = oldSet[line] ?: 0
+            if (count > 0) {
+                unchanged++
+                oldSet[line] = count - 1
+            }
+        }
+        val added = (newLines.size - unchanged).coerceAtLeast(0)
+        val removed = (oldLines.size - unchanged).coerceAtLeast(0)
+        return added to removed
     }
 
     private fun normalizeWs(line: String): String =

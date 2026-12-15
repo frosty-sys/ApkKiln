@@ -1,6 +1,6 @@
 {
-  "name": "RNA.",
-  "description": "Production-grade Android & RNA. TV hybrid web container runner, package installer, and Material 3 Expressive Tonal Spot TV Launcher.",
+  "name": "ApkKiln Studio",
+  "description": "Local-first, GPLv3 native Android IDE and AI App Studio with zero-key free AI routing, BYOK/Ollama support, XML surgical patching, and dual APK building.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

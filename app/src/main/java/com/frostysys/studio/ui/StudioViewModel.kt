@@ -10,6 +10,7 @@ import com.frostysys.studio.agent.FailedTurnContext
 import com.frostysys.studio.agent.StudioChatItem
 import com.frostysys.studio.ai.AiRouter
 import com.frostysys.studio.ai.FreeAiReliabilityRouter
+import com.frostysys.studio.ai.ModelSmartnessTier
 import com.frostysys.studio.ai.ProviderConfig
 import com.frostysys.studio.ai.ProviderKind
 import com.frostysys.studio.ai.TierRoutingConfig
@@ -20,6 +21,7 @@ import com.frostysys.studio.build.GitHubActionsBuilder
 import com.frostysys.studio.build.GitHubConnectionState
 import com.frostysys.studio.build.LocalApkBuilder
 import com.frostysys.studio.build.LocalToolchainStatus
+import com.frostysys.studio.vfs.ArchivedHistoryCommit
 import com.frostysys.studio.vfs.StudioProjectMeta
 import com.frostysys.studio.vfs.VfsCommitSnapshot
 import com.frostysys.studio.vfs.VfsFileEntry
@@ -48,6 +50,8 @@ data class StudioUiState(
     val selectedFileContent: String = "",
     val selectedFileDiff: String? = null,
     val commits: List<VfsCommitSnapshot> = emptyList(),
+    val historyCommits: List<ArchivedHistoryCommit> = emptyList(),
+    val compactedMemoryBullets: String? = null,
 
     // Studio chat & agent activity
     val chatItems: List<StudioChatItem> = emptyList(),
@@ -93,7 +97,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 chatItems = listOf(
                     StudioChatItem(
                         isUser = false,
-                        message = "Workspace **$projName** is pre-seeded with a verified Jetpack Compose + Material 3 starter template. Describe the Android screen, interaction, or feature you want to build — I'll plan micro-steps and apply surgical patches."
+                        message = "Workspace $projName is ready. Describe the Android screen or feature to build."
                     )
                 )
             )
@@ -119,6 +123,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 selectedFileContent = content,
                 selectedFileDiff = diff,
                 commits = vfs.listCommits(),
+                historyCommits = vfs.listHistoryCommits(),
                 noReasoningEnabled = aiRouter.isNoReasoningEnabled(),
                 providers = aiRouter.getAllProviderConfigs(),
                 tierRouting = aiRouter.getTierRouting(),
@@ -151,11 +156,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { state ->
             state.copy(
                 failedTurnContext = null,
+                compactedMemoryBullets = null,
                 buildState = ApkBuildState(mode = state.buildState.mode),
                 chatItems = listOf(
                     StudioChatItem(
                         isUser = false,
-                        message = "Created project **${created.name}** (`${created.packageName}`) with starter Gradle, Compose, Material 3, and GitHub Actions workflows."
+                        message = "Created ${created.name} (${created.packageName})."
                     )
                 ),
                 snackbarMessage = "Created ${created.name}"
@@ -169,6 +175,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update {
             it.copy(
                 failedTurnContext = null,
+                compactedMemoryBullets = null,
                 snackbarMessage = "Switched to ${switched.name}"
             )
         }
@@ -179,7 +186,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             refreshAllState()
             showMessage("Project deleted")
         } else {
-            showMessage("At least one project must remain in the workspace.")
+            showMessage("At least one project must remain.")
         }
     }
 
@@ -228,7 +235,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     fun restoreCommit(commitId: String) {
         if (vfs.restoreCommit(commitId)) {
             refreshAllState()
-            showMessage("Restored workspace to $commitId")
+            showMessage("Restored $commitId")
         }
     }
 
@@ -236,9 +243,38 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val restored = vfs.undoLastTurn()
         if (restored != null) {
             refreshAllState()
-            showMessage("Undid turn -> restored $restored")
+            showMessage("Restored $restored")
         } else {
-            showMessage("Nothing to undo yet.")
+            showMessage("Nothing to undo.")
+        }
+    }
+
+    fun revertPatchAction(chatItemId: String, pillId: String) {
+        val item = _uiState.value.chatItems.firstOrNull { it.id == chatItemId } ?: return
+        val pill = item.actions.firstOrNull { it.id == pillId } ?: return
+        val path = pill.targetPath ?: return
+        val original = pill.matchedOriginal ?: return
+        val replacement = pill.appliedReplacement ?: return
+
+        val outcome = vfs.revertPatch(path, replacement, original)
+        if (outcome.success) {
+            vfs.createCommitSnapshot("Revert patch: ${path.substringAfterLast('/')}", listOf(path))
+            _uiState.update { state ->
+                state.copy(
+                    chatItems = state.chatItems.map { chat ->
+                        if (chat.id != chatItemId) chat
+                        else chat.copy(
+                            actions = chat.actions.map { p ->
+                                if (p.id == pillId) p.copy(reverted = true) else p
+                            }
+                        )
+                    }
+                )
+            }
+            refreshAllState()
+            showMessage("Reverted patch on ${path.substringAfterLast('/')}")
+        } else {
+            showMessage("Could not revert patch: file changed since patch.")
         }
     }
 
@@ -254,6 +290,21 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val clean = prompt.trim()
         if (clean.isEmpty() || _uiState.value.liveActivity.isRunning) return
 
+        // Handle `/commits` and `/commit <id>` inspection slash commands locally
+        if (clean.equals("/commits", ignoreCase = true) || clean.startsWith("/commit ", ignoreCase = true)) {
+            val targetId = if (clean.equals("/commits", ignoreCase = true)) "list"
+            else clean.substringAfter(" ").trim().ifBlank { "list" }
+            val verbatim = vfs.readCommitVerbatim(targetId)
+            _uiState.update { state ->
+                state.copy(
+                    chatItems = state.chatItems +
+                        StudioChatItem(isUser = true, message = clean) +
+                        StudioChatItem(isUser = false, message = verbatim, modelBadge = "Commits")
+                )
+            }
+            return
+        }
+
         _uiState.update { state ->
             state.copy(
                 chatItems = state.chatItems + StudioChatItem(isUser = true, message = clean),
@@ -261,14 +312,29 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 failedTurnContext = null
             )
         }
-        launchAgentExecution(userPrompt = clean, resumeContext = null)
+        launchAgentExecution(userPrompt = clean, resumeContext = null, overrideProviderId = null)
     }
 
-    fun continuePausedTurn() {
+    fun continuePausedTurn(overrideProviderId: String? = null) {
         val ctx = _uiState.value.failedTurnContext ?: return
         if (_uiState.value.liveActivity.isRunning) return
         _uiState.update { it.copy(failedTurnContext = null, liveActionPills = emptyList()) }
-        launchAgentExecution(userPrompt = ctx.originalUserPrompt, resumeContext = ctx)
+        launchAgentExecution(
+            userPrompt = ctx.originalUserPrompt,
+            resumeContext = ctx,
+            overrideProviderId = overrideProviderId
+        )
+    }
+
+    fun retryPausedTurnWithModel(overrideProviderId: String) {
+        val ctx = _uiState.value.failedTurnContext ?: return
+        if (_uiState.value.liveActivity.isRunning) return
+        _uiState.update { it.copy(failedTurnContext = null, liveActionPills = emptyList()) }
+        launchAgentExecution(
+            userPrompt = ctx.originalUserPrompt,
+            resumeContext = null,
+            overrideProviderId = overrideProviderId
+        )
     }
 
     fun stopActiveAgent() {
@@ -284,7 +350,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 activeTab = StudioTabDestination.STUDIO,
                 chatItems = state.chatItems + StudioChatItem(
                     isUser = true,
-                    message = "Auto-heal build error:\n${errorSummary.take(400)}"
+                    message = "Auto-fix build error:\n${errorSummary.take(400)}"
                 ),
                 liveActionPills = emptyList(),
                 failedTurnContext = null
@@ -294,6 +360,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         activeAgentJob = viewModelScope.launch {
             val result = orchestrator.healCompilerError(
                 compilerErrorSummary = errorSummary,
+                openFilePath = _uiState.value.selectedFilePath,
                 onActivityUpdate = { act -> _uiState.update { it.copy(liveActivity = act) } },
                 onActionPill = { pill -> _uiState.update { it.copy(liveActionPills = it.liveActionPills + pill) } }
             )
@@ -301,11 +368,18 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private fun launchAgentExecution(userPrompt: String, resumeContext: FailedTurnContext?) {
+    private fun launchAgentExecution(
+        userPrompt: String,
+        resumeContext: FailedTurnContext?,
+        overrideProviderId: String?
+    ) {
         activeAgentJob = viewModelScope.launch {
             val result = orchestrator.runUserTurn(
                 userPrompt = userPrompt,
+                openFilePath = _uiState.value.selectedFilePath,
+                compactedMemoryBullets = _uiState.value.compactedMemoryBullets,
                 resumeContext = resumeContext,
+                overrideProviderId = overrideProviderId,
                 onActivityUpdate = { act -> _uiState.update { it.copy(liveActivity = act) } },
                 onActionPill = { pill -> _uiState.update { it.copy(liveActionPills = it.liveActionPills + pill) } }
             )
@@ -328,6 +402,22 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 liveActionPills = emptyList(),
                 failedTurnContext = result.failedContext
             )
+        }
+        // Trigger background context compaction if threshold reached
+        val snapshotItems = _uiState.value.chatItems
+        viewModelScope.launch {
+            val compacted = orchestrator.maybeCompactChatHistory(snapshotItems)
+            if (compacted != null) {
+                val (keptRecent, bullets) = compacted
+                _uiState.update { s ->
+                    val mergedBullets = listOfNotNull(s.compactedMemoryBullets, bullets).joinToString("\n")
+                    s.copy(
+                        chatItems = keptRecent,
+                        compactedMemoryBullets = mergedBullets,
+                        historyCommits = vfs.listHistoryCommits()
+                    )
+                }
+            }
         }
     }
 
@@ -390,9 +480,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         enabled: Boolean? = null,
         baseUrl: String? = null,
         modelId: String? = null,
-        apiKey: String? = null
+        apiKey: String? = null,
+        tierOverride: ModelSmartnessTier? = null,
+        clearTierOverride: Boolean = false
     ) {
-        aiRouter.saveProviderConfig(kind, enabled, baseUrl, modelId, apiKey)
+        aiRouter.saveProviderConfig(kind, enabled, baseUrl, modelId, apiKey, tierOverride, clearTierOverride)
         refreshAllState()
     }
 
@@ -406,7 +498,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 refreshAllState()
                 showMessage("Fetched ${list.size} model(s) from ${kind.displayName}")
             }.onFailure { err ->
-                showMessage("Fetch failed (${kind.displayName}): ${err.message}")
+                showMessage("Fetch failed: ${err.message}")
             }
         }
     }
@@ -419,7 +511,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     fun resetFreeReliabilityScores() {
         FreeAiReliabilityRouter.resetMetrics(appCtx)
         refreshAllState()
-        showMessage("Reset adaptive Bayesian/EWMA reliability scores")
+        showMessage("Reliability scores reset")
     }
 
     fun saveAndVerifyGitHub(pat: String?, repoName: String, branch: String) {
@@ -439,21 +531,20 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     fun disconnectGitHub() {
         githubBuilder.clearPat()
         refreshAllState()
-        showMessage("Removed GitHub PAT from Android Keystore")
+        showMessage("GitHub PAT removed")
     }
 
     fun triggerPersistentKeystoreWorkflow() {
         if (_uiState.value.isSettingUpKeystore) return
         _uiState.update { it.copy(isSettingUpKeystore = true) }
         viewModelScope.launch {
-            val logs = mutableListOf<String>()
             val result = githubBuilder.setupPersistentKeystore { line ->
-                logs.add(line)
                 _uiState.update { s ->
                     s.copy(buildState = s.buildState.copy(logs = s.buildState.logs + "[Keystore] $line"))
                 }
             }
             _uiState.update { it.copy(isSettingUpKeystore = false) }
+            refreshAllState()
             result.onSuccess { msg -> showMessage(msg) }
                 .onFailure { err -> showMessage("Keystore setup failed: ${err.message}") }
         }

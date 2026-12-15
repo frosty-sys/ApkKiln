@@ -1,0 +1,30 @@
+name: AI Provider Preset or Project Template
+description: Request a new OpenAI-compatible AI provider preset or Android starter project template.
+title: "[Preset/Template]: "
+labels: ["enhancement", "provider-template"]
+body:
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Request Type
+      options:
+        - New AI Provider Preset (Zero-Key / BYOK / Local)
+        - New Android Starter Project Template
+    validations:
+      required: true
+
+  - type: input
+    id: endpoint
+    attributes:
+      label: API Base URL / Template Name
+      placeholder: "e.g., https://api.example.com/v1 or WearOS Compose Starter"
+    validations:
+      required: true
+
+  - type: textarea
+    id: details
+    attributes:
+      label: Compatibility, Auth & Model Details
+      description: Share OpenAI `/chat/completions` & `/models` compatibility, reasoning flags, rate limits, or required Gradle dependencies (GPLv3/Apache-2.0 compatible only).
+    validations:
+      required: true

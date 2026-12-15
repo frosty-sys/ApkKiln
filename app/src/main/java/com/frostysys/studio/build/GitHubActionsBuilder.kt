@@ -6,13 +6,15 @@ import com.frostysys.studio.vfs.VirtualFileSystem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
-import java.io.OutputStreamWriter
-import java.net.HttpURLConnection
-import java.net.URL
+import java.util.concurrent.TimeUnit
 import java.util.zip.ZipInputStream
 
 enum class BuildMode {
@@ -32,468 +34,519 @@ enum class BuildStatus {
 
 data class BuildStepProgress(
     val name: String,
-    val status: String, // "pending", "in_progress", "completed", "failed"
+    val status: String,
     val conclusion: String? = null
-)
-
-data class GitHubConnectionState(
-    val hasPat: Boolean = false,
-    val username: String = "",
-    val repoName: String = "my-ai-android-app",
-    val branch: String = "main",
-    val hasPersistentKeystore: Boolean = false,
-    val verified: Boolean = false,
-    val statusMessage: String = "Add a GitHub PAT with repo + workflow scopes"
 )
 
 data class ApkBuildState(
     val mode: BuildMode = BuildMode.GITHUB_CLOUD,
     val status: BuildStatus = BuildStatus.IDLE,
-    val headline: String = "Ready to compile signed Android APK",
+    val headline: String = "Ready to build",
+    val repoHtmlUrl: String? = null,
+    val runHtmlUrl: String? = null,
     val steps: List<BuildStepProgress> = emptyList(),
     val logs: List<String> = emptyList(),
     val outputApkPath: String? = null,
-    val compilerErrorSummary: String? = null,
-    val runUrl: String? = null,
-    val usingPersistentKeystore: Boolean = false
+    val compilerErrorSummary: String? = null
+)
+
+data class GitHubConnectionState(
+    val hasPat: Boolean = false,
+    val verified: Boolean = false,
+    val username: String = "",
+    val repoName: String = "apkkiln-studio-build",
+    val branch: String = "main",
+    val repoHtmlUrl: String = "",
+    val hasPersistentKeystore: Boolean = false,
+    val statusMessage: String = "Not connected"
+)
+
+data class LocalToolchainStatus(
+    val sdkDir: String,
+    val hasAapt2: Boolean,
+    val hasKotlinc: Boolean,
+    val hasD8: Boolean,
+    val hasZipalign: Boolean,
+    val hasApksigner: Boolean,
+    val hasAndroidJar: Boolean,
+    val hasLocalKeystore: Boolean,
+    val keystoreFingerprint: String
 )
 
 /**
- * Engine A: GitHub Actions Cloud Builder (PAT-Only, Zero Developer Account)
- * - Atomic Multi-File Push via GitHub Git Trees REST API
- * - Stage 1: Instant test builds (ephemeral keytool OR persistent KEYSTORE_BASE64)
- * - Stage 2: 1-Tap Persistent Signing (encrypts USER_PAT via LibSodium SealedBox -> dispatches generate-keystore.yml)
- * - Auto-download artifact .zip -> extract .apk to cacheDir -> PackageInstaller
+ * Engine A: GitHub Actions Cloud Builder (`GitHubApiClient` + atomic Git Trees API commit + workflow polling + APK artifact download).
+ * Uses ONLY the user's Personal Access Token (stored in Android Keystore via SecurePrefsStore).
  */
 class GitHubActionsBuilder(
-    private val context: Context,
+    context: Context,
     private val vfs: VirtualFileSystem
 ) {
     companion object {
-        private const val SECRET_GH_PAT = "github_pat_token"
-        private const val PREF_GH_USER = "github_username"
-        private const val PREF_GH_REPO = "github_repo_name"
-        private const val PREF_GH_BRANCH = "github_branch"
+        const val PAT_CREATION_DEEP_LINK =
+            "https://github.com/settings/tokens/new?scopes=repo,workflow&description=ApkKilnStudio"
+
+        private const val SECRET_GITHUB_PAT = "github_pat_secret"
+        private const val PREF_GH_USER = "gh_cached_user"
+        private const val PREF_GH_REPO = "gh_target_repo"
+        private const val PREF_GH_BRANCH = "gh_target_branch"
+        private const val PREF_GH_PERSISTENT_KS = "gh_has_persistent_keystore"
         private const val API_BASE = "https://api.github.com"
+        private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
     }
 
+    private val appContext = context.applicationContext
+    private val http: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(45, TimeUnit.SECONDS)
+        .writeTimeout(30, TimeUnit.SECONDS)
+        .build()
+
     fun getConnectionState(): GitHubConnectionState {
-        val prefs = SecurePrefsStore.plainPrefs(context)
-        val hasPat = SecurePrefsStore.hasSecret(context, SECRET_GH_PAT)
+        val prefs = SecurePrefsStore.plainPrefs(appContext)
+        val hasPat = SecurePrefsStore.hasSecret(appContext, SECRET_GITHUB_PAT)
         val user = prefs.getString(PREF_GH_USER, "").orEmpty()
-        val repo = prefs.getString(PREF_GH_REPO, "my-ai-android-app").orEmpty().ifBlank { "my-ai-android-app" }
+        val repo = prefs.getString(PREF_GH_REPO, "apkkiln-studio-build").orEmpty().ifBlank { "apkkiln-studio-build" }
         val branch = prefs.getString(PREF_GH_BRANCH, "main").orEmpty().ifBlank { "main" }
+        val hasKs = prefs.getBoolean(PREF_GH_PERSISTENT_KS, false)
+        val repoUrl = if (user.isNotBlank()) "https://github.com/$user/$repo" else ""
+        val status = when {
+            !hasPat -> "Add a GitHub PAT (repo + workflow)"
+            user.isBlank() -> "PAT saved · tap Save & Verify"
+            hasKs -> "$user/$repo · Persistent Signing Active"
+            else -> "$user/$repo · Temporary Test Key"
+        }
         return GitHubConnectionState(
             hasPat = hasPat,
+            verified = hasPat && user.isNotBlank(),
             username = user,
             repoName = repo,
             branch = branch,
-            verified = hasPat && user.isNotBlank(),
-            statusMessage = if (hasPat && user.isNotBlank()) "Connected as @$user/$repo"
-            else "Add a GitHub PAT (repo + workflow scopes)"
+            repoHtmlUrl = repoUrl,
+            hasPersistentKeystore = hasKs,
+            statusMessage = status
         )
     }
 
-    fun saveSettings(pat: String?, repoName: String, branch: String = "main") {
-        if (pat != null) {
-            SecurePrefsStore.putSecret(context, SECRET_GH_PAT, pat)
+    fun saveSettings(pat: String?, repoName: String, branch: String) {
+        if (!pat.isNullOrBlank()) {
+            SecurePrefsStore.putSecret(appContext, SECRET_GITHUB_PAT, pat.trim())
         }
-        SecurePrefsStore.plainPrefs(context).edit()
-            .putString(PREF_GH_REPO, repoName.trim().ifBlank { "my-ai-android-app" })
-            .putString(PREF_GH_BRANCH, branch.trim().ifBlank { "main" })
+        val cleanRepo = repoName.trim().replace(Regex("[^A-Za-z0-9._-]"), "").ifBlank { "apkkiln-studio-build" }
+        val cleanBranch = branch.trim().replace(Regex("[^A-Za-z0-9._/-]"), "").ifBlank { "main" }
+        SecurePrefsStore.plainPrefs(appContext).edit()
+            .putString(PREF_GH_REPO, cleanRepo)
+            .putString(PREF_GH_BRANCH, cleanBranch)
             .apply()
     }
 
     fun clearPat() {
-        SecurePrefsStore.removeSecret(context, SECRET_GH_PAT)
-        SecurePrefsStore.plainPrefs(context).edit().remove(PREF_GH_USER).apply()
+        SecurePrefsStore.removeSecret(appContext, SECRET_GITHUB_PAT)
+        SecurePrefsStore.plainPrefs(appContext).edit()
+            .remove(PREF_GH_USER)
+            .putBoolean(PREF_GH_PERSISTENT_KS, false)
+            .apply()
     }
 
     suspend fun verifyConnectionAndKeystore(): Result<GitHubConnectionState> = withContext(Dispatchers.IO) {
         runCatching {
-            val pat = SecurePrefsStore.getSecret(context, SECRET_GH_PAT)
-            if (pat.isBlank()) throw IllegalStateException("GitHub Personal Access Token is empty.")
-            val userJson = JSONObject(ghRequest("GET", "/user", pat))
+            val pat = SecurePrefsStore.getSecret(appContext, SECRET_GITHUB_PAT)
+            if (pat.isBlank()) throw IllegalStateException("Enter a GitHub PAT first.")
+
+            val userJson = apiGetJson("$API_BASE/user", pat)
             val login = userJson.optString("login", "").trim()
-            if (login.isBlank()) throw IllegalStateException("Could not verify GitHub account.")
+            if (login.isBlank()) throw IllegalStateException("Unable to verify GitHub user.")
 
-            val prefs = SecurePrefsStore.plainPrefs(context)
-            prefs.edit().putString(PREF_GH_USER, login).apply()
-            val repoName = prefs.getString(PREF_GH_REPO, "my-ai-android-app").orEmpty().ifBlank { "my-ai-android-app" }
-            val branch = prefs.getString(PREF_GH_BRANCH, "main").orEmpty().ifBlank { "main" }
+            val prefs = SecurePrefsStore.plainPrefs(appContext)
+            val repo = prefs.getString(PREF_GH_REPO, "apkkiln-studio-build").orEmpty().ifBlank { "apkkiln-studio-build" }
 
-            var hasPersistentKeystore = false
-            val secretsResp = runCatching { ghRequest("GET", "/repos/$login/$repoName/actions/secrets", pat) }.getOrNull()
-            if (secretsResp != null) {
-                val arr = JSONObject(secretsResp).optJSONArray("secrets")
-                if (arr != null) {
-                    for (i in 0 until arr.length()) {
-                        if (arr.optJSONObject(i)?.optString("name") == "KEYSTORE_BASE64") {
-                            hasPersistentKeystore = true
-                            break
-                        }
-                    }
-                }
-            }
+            // Check KEYSTORE_BASE64 secret (200 = Persistent Signing Active, 404 = Temporary Test Key)
+            val hasPersistent = checkSecretExists(login, repo, "KEYSTORE_BASE64", pat)
+            prefs.edit()
+                .putString(PREF_GH_USER, login)
+                .putBoolean(PREF_GH_PERSISTENT_KS, hasPersistent)
+                .apply()
 
-            GitHubConnectionState(
-                hasPat = true,
-                username = login,
-                repoName = repoName,
-                branch = branch,
-                hasPersistentKeystore = hasPersistentKeystore,
-                verified = true,
-                statusMessage = "Connected to @$login/$repoName • ${if (hasPersistentKeystore) "Persistent Keystore" else "Ephemeral Signing"}"
-            )
+            getConnectionState()
         }
     }
 
     /**
-     * Stage 2: Encrypts USER_PAT with repository LibSodium public key, stores it as a temporary
-     * GitHub Actions secret, and dispatches `generate-keystore.yml` to create a 10,000-day PKCS12 keystore.
+     * 1-Tap Persistent Signing Upgrade:
+     * Fetches repo LibSodium public key, seals USER_PAT client-side, uploads USER_PAT secret,
+     * and dispatches `generate-keystore.yml` (which creates a 10,000-day PKCS12 keystore & deletes USER_PAT).
      */
     suspend fun setupPersistentKeystore(onLog: (String) -> Unit): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
+            val pat = SecurePrefsStore.getSecret(appContext, SECRET_GITHUB_PAT)
+            if (pat.isBlank()) throw IllegalStateException("Connect GitHub PAT first.")
+
             val conn = verifyConnectionAndKeystore().getOrThrow()
-            val pat = SecurePrefsStore.getSecret(context, SECRET_GH_PAT)
-            ensureRepositoryExists(conn.username, conn.repoName, pat, onLog)
-            pushProjectFilesAtomically(conn.username, conn.repoName, conn.branch, pat, "Sync workflows for keystore generation", onLog)
-
-            onLog("Fetching repository LibSodium public key...")
-            val pubJson = JSONObject(ghRequest("GET", "/repos/${conn.username}/${conn.repoName}/actions/secrets/public-key", pat))
-            val keyId = pubJson.getString("key_id")
-            val pubKey = pubJson.getString("key")
-
-            onLog("Encrypting temporary USER_PAT with X25519 + XSalsa20-Poly1305 SealedBox...")
-            val encryptedPat = SodiumSealedBox.sealBase64(pat, pubKey)
-            ghRequest(
-                method = "PUT",
-                path = "/repos/${conn.username}/${conn.repoName}/actions/secrets/USER_PAT",
-                pat = pat,
-                body = JSONObject().put("encrypted_value", encryptedPat).put("key_id", keyId).toString()
-            )
-
-            onLog("Dispatching generate-keystore.yml workflow...")
-            ghRequest(
-                method = "POST",
-                path = "/repos/${conn.username}/${conn.repoName}/actions/workflows/generate-keystore.yml/dispatches",
-                pat = pat,
-                body = JSONObject().put("ref", conn.branch).toString()
-            )
-            onLog("Persistent 10,000-day PKCS12 keystore workflow dispatched! USER_PAT will auto-delete upon completion.")
-            "Keystore workflow dispatched on @${conn.username}/${conn.repoName}"
-        }
-    }
-
-    /**
-     * Full Cloud Build Pipeline: Atomic Git Tree push -> Poll Actions run & job steps ->
-     * Download signed APK artifact zip -> Extract `.apk` into cacheDir.
-     */
-    suspend fun runCloudBuild(
-        onStateUpdate: (ApkBuildState) -> Unit
-    ): ApkBuildState = withContext(Dispatchers.IO) {
-        val logs = mutableListOf<String>()
-        fun emit(
-            status: BuildStatus,
-            headline: String,
-            steps: List<BuildStepProgress> = emptyList(),
-            apkPath: String? = null,
-            errorSummary: String? = null,
-            runUrl: String? = null,
-            persistentKs: Boolean = false
-        ): ApkBuildState {
-            val state = ApkBuildState(
-                mode = BuildMode.GITHUB_CLOUD,
-                status = status,
-                headline = headline,
-                steps = steps,
-                logs = logs.toList(),
-                outputApkPath = apkPath,
-                compilerErrorSummary = errorSummary,
-                runUrl = runUrl,
-                usingPersistentKeystore = persistentKs
-            )
-            onStateUpdate(state)
-            return state
-        }
-
-        try {
-            logs.add("[Cloud] Verifying GitHub PAT & repository status...")
-            emit(BuildStatus.PUSHING, "Verifying GitHub connection...")
-            val conn = verifyConnectionAndKeystore().getOrThrow()
-            val pat = SecurePrefsStore.getSecret(context, SECRET_GH_PAT)
             val owner = conn.username
             val repo = conn.repoName
             val branch = conn.branch
 
-            ensureRepositoryExists(owner, repo, pat) { logs.add("[GitHub] $it") }
-            emit(
-                BuildStatus.PUSHING,
-                "Pushing project files atomically to $owner/$repo...",
-                persistentKs = conn.hasPersistentKeystore
+            onLog("Ensuring repository $owner/$repo exists...")
+            ensureRepositoryExists(owner, repo, pat)
+
+            // Ensure workflows are committed so generate-keystore.yml exists
+            onLog("Syncing workflow files to $owner/$repo ($branch)...")
+            commitVfsAtomically(owner, repo, branch, pat, "Sync ApkKiln workflows")
+
+            onLog("Fetching repository LibSodium public key...")
+            val pkJson = apiGetJson("$API_BASE/repos/$owner/$repo/actions/secrets/public-key", pat)
+            val keyId = pkJson.getString("key_id")
+            val publicKeyB64 = pkJson.getString("key")
+
+            onLog("Encrypting temporary USER_PAT client-side with LibSodium sealed box...")
+            val encryptedValue = SodiumSealedBox.sealToBase64(pat, publicKeyB64)
+
+            val putPayload = JSONObject()
+                .put("encrypted_value", encryptedValue)
+                .put("key_id", keyId)
+            apiRequest(
+                method = "PUT",
+                url = "$API_BASE/repos/$owner/$repo/actions/secrets/USER_PAT",
+                pat = pat,
+                bodyJson = putPayload.toString()
             )
 
-            val commitSha = pushProjectFilesAtomically(
+            onLog("Dispatching generate-keystore.yml workflow...")
+            apiRequest(
+                method = "POST",
+                url = "$API_BASE/repos/$owner/$repo/actions/workflows/generate-keystore.yml/dispatches",
+                pat = pat,
+                bodyJson = JSONObject().put("ref", branch).toString()
+            )
+
+            onLog("Waiting for GitHub Actions to store KEYSTORE_BASE64...")
+            repeat(18) {
+                delay(5_000L)
+                if (checkSecretExists(owner, repo, "KEYSTORE_BASE64", pat)) {
+                    SecurePrefsStore.plainPrefs(appContext).edit()
+                        .putBoolean(PREF_GH_PERSISTENT_KS, true)
+                        .apply()
+                    onLog("Persistent Signing Active! Temporary USER_PAT cleaned up.")
+                    return@runCatching "Persistent signing keystore is now active."
+                }
+            }
+            "Keystore workflow dispatched — refresh status in a moment."
+        }
+    }
+
+    /**
+     * Full Cloud Build flow:
+     * 1. Atomic Git Trees commit of all VFS files
+     * 2. Poll Actions workflow run & job steps
+     * 3. Download signed APK artifact zip, extract to cacheDir, or capture compiler error summary
+     */
+    suspend fun runCloudBuild(onStateUpdate: (ApkBuildState) -> Unit) = withContext(Dispatchers.IO) {
+        val logs = mutableListOf<String>()
+        var state = ApkBuildState(
+            mode = BuildMode.GITHUB_CLOUD,
+            status = BuildStatus.PUSHING,
+            headline = "Connecting to GitHub..."
+        )
+        fun emit(next: ApkBuildState) {
+            state = next
+            onStateUpdate(next)
+        }
+        fun log(line: String) {
+            logs.add(line)
+            emit(state.copy(logs = logs.toList()))
+        }
+
+        try {
+            val pat = SecurePrefsStore.getSecret(appContext, SECRET_GITHUB_PAT)
+            if (pat.isBlank()) {
+                throw IllegalStateException("GitHub PAT not configured. Add it in Models & Keys.")
+            }
+
+            val conn = verifyConnectionAndKeystore().getOrThrow()
+            val owner = conn.username
+            val repo = conn.repoName
+            val branch = conn.branch
+            val repoUrl = "https://github.com/$owner/$repo"
+            emit(state.copy(repoHtmlUrl = repoUrl))
+
+            log("Repository: $owner/$repo ($branch)")
+            log(if (conn.hasPersistentKeystore) "Signing: Persistent Keystore" else "Signing: Temporary Test Key")
+            ensureRepositoryExists(owner, repo, pat)
+
+            emit(state.copy(status = BuildStatus.PUSHING, headline = "Pushing VFS via Git Trees API..."))
+            val commitSha = commitVfsAtomically(
                 owner = owner,
                 repo = repo,
                 branch = branch,
                 pat = pat,
-                commitMessage = "ApkKiln Studio build: ${vfs.getActiveProject().name}",
-                onLog = { logs.add("[Git] $it") }
+                message = "ApkKiln build: ${vfs.getActiveProject().name}"
             )
-            logs.add("[Git] Pushed commit ${commitSha.take(7)} to $owner/$repo ($branch)")
+            log("Committed atomic tree -> ${commitSha.take(8)}")
 
-            emit(
-                BuildStatus.QUEUED,
-                "Waiting for GitHub Actions runner...",
-                steps = listOf(
-                    BuildStepProgress("Atomic Git Tree Push", "completed", "success"),
-                    BuildStepProgress("Queue build.yml Workflow", "in_progress")
-                ),
-                persistentKs = conn.hasPersistentKeystore
-            )
+            emit(state.copy(status = BuildStatus.QUEUED, headline = "Waiting for GitHub Actions runner..."))
+            val runId = waitForWorkflowRun(owner, repo, commitSha, pat, ::log)
+            val runUrl = "$repoUrl/actions/runs/$runId"
+            emit(state.copy(status = BuildStatus.BUILDING, headline = "Compiling APK on GitHub Actions...", runHtmlUrl = runUrl))
+            log("Workflow run #$runId started")
 
-            // Wait for workflow run matching our pushed commit SHA
-            var runId: Long? = null
-            var runHtmlUrl: String? = null
-            repeat(20) {
-                delay(3_000L)
-                val runsJson = JSONObject(ghRequest("GET", "/repos/$owner/$repo/actions/runs?per_page=5", pat))
-                val runs = runsJson.optJSONArray("workflow_runs")
-                if (runs != null) {
-                    for (i in 0 until runs.length()) {
-                        val r = runs.optJSONObject(i) ?: continue
-                        if (r.optString("head_sha") == commitSha) {
-                            runId = r.optLong("id")
-                            runHtmlUrl = r.optString("html_url")
-                            break
-                        }
-                    }
-                }
-                if (runId != null) return@repeat
-            }
-
-            val resolvedRunId = runId ?: throw IllegalStateException(
-                "Timed out waiting for build.yml run. Verify PAT has 'workflow' scope."
-            )
-            logs.add("[Actions] Tracking workflow run #$resolvedRunId")
-
-            // Poll job steps until completed (up to 10 minutes)
-            var finalConclusion = ""
-            var latestSteps = emptyList<BuildStepProgress>()
-            var failedJobId: Long? = null
-
-            repeat(120) {
-                val runObj = JSONObject(ghRequest("GET", "/repos/$owner/$repo/actions/runs/$resolvedRunId", pat))
-                val runStatus = runObj.optString("status")
-                finalConclusion = runObj.optString("conclusion")
-
-                val jobsObj = runCatching {
-                    JSONObject(ghRequest("GET", "/repos/$owner/$repo/actions/runs/$resolvedRunId/jobs", pat))
-                }.getOrNull()
-                val firstJob = jobsObj?.optJSONArray("jobs")?.optJSONObject(0)
-                if (firstJob != null) {
-                    if (firstJob.optString("conclusion") == "failure") {
-                        failedJobId = firstJob.optLong("id")
-                    }
-                    val stepsArr = firstJob.optJSONArray("steps")
-                    if (stepsArr != null) {
-                        latestSteps = List(stepsArr.length()) { idx ->
-                            val s = stepsArr.getJSONObject(idx)
-                            BuildStepProgress(
-                                name = s.optString("name", "Step ${idx + 1}"),
-                                status = s.optString("status", "queued"),
-                                conclusion = s.optString("conclusion").takeIf { it.isNotBlank() && it != "null" }
-                            )
-                        }
-                    }
-                }
-
+            val conclusion = pollRunUntilComplete(owner, repo, runId, pat) { steps, statusStr ->
                 emit(
-                    status = if (runStatus == "queued") BuildStatus.QUEUED else BuildStatus.BUILDING,
-                    headline = "Building APK on GitHub Actions ($runStatus)...",
-                    steps = latestSteps,
-                    runUrl = runHtmlUrl,
-                    persistentKs = conn.hasPersistentKeystore
-                )
-
-                if (runStatus == "completed") return@repeat
-                delay(5_000L)
-            }
-
-            if (finalConclusion != "success") {
-                val errLog = extractFailedJobErrors(owner, repo, failedJobId, pat)
-                logs.add("[Error] Cloud build failed ($finalConclusion).")
-                if (errLog.isNotBlank()) logs.add(errLog)
-                return@withContext emit(
-                    status = BuildStatus.FAILED,
-                    headline = "Cloud build failed ($finalConclusion)",
-                    steps = latestSteps,
-                    errorSummary = errLog.ifBlank { "GitHub Actions build failed with conclusion: $finalConclusion" },
-                    runUrl = runHtmlUrl,
-                    persistentKs = conn.hasPersistentKeystore
+                    state.copy(
+                        status = if (statusStr == "queued") BuildStatus.QUEUED else BuildStatus.BUILDING,
+                        steps = steps
+                    )
                 )
             }
 
+            if (conclusion != "success") {
+                val errLog = fetchFailedJobLogSnippet(owner, repo, runId, pat)
+                log("Build failed ($conclusion).")
+                emit(
+                    state.copy(
+                        status = BuildStatus.FAILED,
+                        headline = "Cloud build failed ($conclusion)",
+                        compilerErrorSummary = errLog
+                    )
+                )
+                return@withContext
+            }
+
+            emit(state.copy(status = BuildStatus.DOWNLOADING, headline = "Downloading signed APK artifact..."))
+            val apkFile = downloadSignedApkArtifact(owner, repo, runId, pat, ::log)
+            log("Ready to install: ${apkFile.name} (${apkFile.length() / 1024} KB)")
             emit(
-                status = BuildStatus.DOWNLOADING,
-                headline = "Downloading signed APK artifact...",
-                steps = latestSteps,
-                runUrl = runHtmlUrl,
-                persistentKs = conn.hasPersistentKeystore
-            )
-
-            val apkFile = downloadAndExtractApkArtifact(owner, repo, resolvedRunId, pat) {
-                logs.add("[Artifact] $it")
-            }
-
-            return@withContext emit(
-                status = BuildStatus.SUCCEEDED,
-                headline = "Signed APK ready (${apkFile.length() / 1024} KB)",
-                steps = latestSteps,
-                apkPath = apkFile.absolutePath,
-                runUrl = runHtmlUrl,
-                persistentKs = conn.hasPersistentKeystore
+                state.copy(
+                    status = BuildStatus.SUCCEEDED,
+                    headline = "Signed APK ready",
+                    outputApkPath = apkFile.absolutePath
+                )
             )
         } catch (e: Exception) {
-            logs.add("[Error] ${e.message}")
+            val msg = e.message ?: "Cloud build failed"
+            log("ERROR: $msg")
             emit(
-                status = BuildStatus.FAILED,
-                headline = "Cloud build error",
-                errorSummary = e.message ?: "Unknown GitHub Actions error"
+                state.copy(
+                    status = BuildStatus.FAILED,
+                    headline = "Build failed",
+                    compilerErrorSummary = msg
+                )
             )
         }
     }
 
-    private fun ensureRepositoryExists(owner: String, repo: String, pat: String, onLog: (String) -> Unit) {
-        val exists = runCatching { ghRequest("GET", "/repos/$owner/$repo", pat) }.isSuccess
-        if (!exists) {
-            onLog("Creating private repository $owner/$repo...")
-            ghRequest(
-                method = "POST",
-                path = "/user/repos",
-                pat = pat,
-                body = JSONObject()
-                    .put("name", repo)
-                    .put("private", true)
-                    .put("auto_init", true)
-                    .put("description", "Android app built with ApkKiln Studio")
-                    .toString()
-            )
-            Thread.sleep(2_000L)
+    // ── GitHub REST Helpers ───────────────────────────────────────────────────
+
+    private fun ensureRepositoryExists(owner: String, repo: String, pat: String) {
+        val req = Request.Builder()
+            .url("$API_BASE/repos/$owner/$repo")
+            .get()
+            .header("Authorization", "Bearer $pat")
+            .header("Accept", "application/vnd.github+json")
+            .build()
+        http.newCall(req).execute().use { resp ->
+            if (resp.isSuccessful) return
+            if (resp.code != 404) {
+                throw IllegalStateException("GitHub repo check HTTP ${resp.code}")
+            }
         }
+        val payload = JSONObject()
+            .put("name", repo)
+            .put("private", true)
+            .put("auto_init", true)
+            .put("description", "Android project built with ApkKiln Studio")
+        apiRequest("POST", "$API_BASE/user/repos", pat, payload.toString())
     }
 
-    private fun pushProjectFilesAtomically(
+    private fun commitVfsAtomically(
         owner: String,
         repo: String,
         branch: String,
         pat: String,
-        commitMessage: String,
-        onLog: (String) -> Unit
+        message: String
     ): String {
         val files = vfs.readAllFilesMap()
-        if (files.isEmpty()) throw IllegalStateException("Project workspace has no files to push.")
+        if (files.isEmpty()) throw IllegalStateException("Workspace has no files to commit.")
 
-        onLog("Resolving HEAD reference for $branch...")
-        val refJson = JSONObject(ghRequest("GET", "/repos/$owner/$repo/git/ref/heads/$branch", pat))
-        val baseCommitSha = refJson.getJSONObject("object").getString("sha")
-        val commitJson = JSONObject(ghRequest("GET", "/repos/$owner/$repo/git/commits/$baseCommitSha", pat))
-        val baseTreeSha = commitJson.getJSONObject("tree").getString("sha")
+        val refJson = apiGetJson("$API_BASE/repos/$owner/$repo/git/ref/heads/$branch", pat)
+        val parentCommitSha = refJson.getJSONObject("object").getString("sha")
+        val parentCommitJson = apiGetJson("$API_BASE/repos/$owner/$repo/git/commits/$parentCommitSha", pat)
+        val baseTreeSha = parentCommitJson.getJSONObject("tree").getString("sha")
 
-        onLog("Creating atomic Git tree with ${files.size} project files...")
-        val treeArray = JSONArray()
-        files.forEach { (relPath, content) ->
-            treeArray.put(
+        val treeItems = JSONArray()
+        for ((relPath, content) in files) {
+            val blobReq = JSONObject()
+                .put("content", content)
+                .put("encoding", "utf-8")
+            val blobResp = apiRequest("POST", "$API_BASE/repos/$owner/$repo/git/blobs", pat, blobReq.toString())
+            val blobSha = JSONObject(blobResp).getString("sha")
+            treeItems.put(
                 JSONObject()
                     .put("path", relPath)
                     .put("mode", "100644")
                     .put("type", "blob")
-                    .put("content", content)
+                    .put("sha", blobSha)
             )
         }
-        val newTreeJson = JSONObject(
-            ghRequest(
-                method = "POST",
-                path = "/repos/$owner/$repo/git/trees",
-                pat = pat,
-                body = JSONObject().put("base_tree", baseTreeSha).put("tree", treeArray).toString()
-            )
-        )
-        val newTreeSha = newTreeJson.getString("sha")
 
-        val newCommitJson = JSONObject(
-            ghRequest(
-                method = "POST",
-                path = "/repos/$owner/$repo/git/commits",
-                pat = pat,
-                body = JSONObject()
-                    .put("message", commitMessage)
-                    .put("tree", newTreeSha)
-                    .put("parents", JSONArray().put(baseCommitSha))
-                    .toString()
-            )
-        )
-        val newCommitSha = newCommitJson.getString("sha")
+        val createTreePayload = JSONObject()
+            .put("base_tree", baseTreeSha)
+            .put("tree", treeItems)
+        val newTreeSha = JSONObject(
+            apiRequest("POST", "$API_BASE/repos/$owner/$repo/git/trees", pat, createTreePayload.toString())
+        ).getString("sha")
 
-        ghRequest(
-            method = "PATCH",
-            path = "/repos/$owner/$repo/git/refs/heads/$branch",
-            pat = pat,
-            body = JSONObject().put("sha", newCommitSha).put("force", true).toString()
-        )
-        vfs.clearModifiedFlags()
+        val createCommitPayload = JSONObject()
+            .put("message", message)
+            .put("tree", newTreeSha)
+            .put("parents", JSONArray().put(parentCommitSha))
+        val newCommitSha = JSONObject(
+            apiRequest("POST", "$API_BASE/repos/$owner/$repo/git/commits", pat, createCommitPayload.toString())
+        ).getString("sha")
+
+        val updateRefPayload = JSONObject()
+            .put("sha", newCommitSha)
+            .put("force", false)
+        apiRequest("PATCH", "$API_BASE/repos/$owner/$repo/git/refs/heads/$branch", pat, updateRefPayload.toString())
+
         return newCommitSha
     }
 
-    private fun downloadAndExtractApkArtifact(
+    private suspend fun waitForWorkflowRun(
+        owner: String,
+        repo: String,
+        commitSha: String,
+        pat: String,
+        onLog: (String) -> Unit
+    ): Long {
+        repeat(20) { attempt ->
+            delay(if (attempt == 0) 3_000L else 4_000L)
+            val runsJson = apiGetJson("$API_BASE/repos/$owner/$repo/actions/runs?per_page=8", pat)
+            val runs = runsJson.optJSONArray("workflow_runs") ?: JSONArray()
+            for (i in 0 until runs.length()) {
+                val run = runs.optJSONObject(i) ?: continue
+                if (run.optString("head_sha") == commitSha) {
+                    return run.getLong("id")
+                }
+            }
+            if (attempt == 4) onLog("Waiting for GitHub Actions trigger...")
+        }
+        throw IllegalStateException("Timed out waiting for GitHub Actions workflow run.")
+    }
+
+    private suspend fun pollRunUntilComplete(
+        owner: String,
+        repo: String,
+        runId: Long,
+        pat: String,
+        onProgress: (List<BuildStepProgress>, String) -> Unit
+    ): String {
+        repeat(90) {
+            val runJson = apiGetJson("$API_BASE/repos/$owner/$repo/actions/runs/$runId", pat)
+            val status = runJson.optString("status", "in_progress")
+            val conclusion = runJson.optString("conclusion", "")
+
+            val jobsJson = apiGetJson("$API_BASE/repos/$owner/$repo/actions/runs/$runId/jobs", pat)
+            val jobs = jobsJson.optJSONArray("jobs") ?: JSONArray()
+            val stepsList = mutableListOf<BuildStepProgress>()
+            for (i in 0 until jobs.length()) {
+                val steps = jobs.optJSONObject(i)?.optJSONArray("steps") ?: continue
+                for (s in 0 until steps.length()) {
+                    val stepObj = steps.optJSONObject(s) ?: continue
+                    stepsList.add(
+                        BuildStepProgress(
+                            name = stepObj.optString("name", "Step"),
+                            status = stepObj.optString("status", "queued"),
+                            conclusion = stepObj.optString("conclusion", "").ifBlank { null }
+                        )
+                    )
+                }
+            }
+            onProgress(stepsList, status)
+            if (status == "completed") {
+                return conclusion.ifBlank { "failure" }
+            }
+            delay(5_000L)
+        }
+        return "timed_out"
+    }
+
+    private fun fetchFailedJobLogSnippet(owner: String, repo: String, runId: Long, pat: String): String {
+        return runCatching {
+            val jobsJson = apiGetJson("$API_BASE/repos/$owner/$repo/actions/runs/$runId/jobs", pat)
+            val jobs = jobsJson.optJSONArray("jobs") ?: return@runCatching "Workflow failed."
+            for (i in 0 until jobs.length()) {
+                val job = jobs.optJSONObject(i) ?: continue
+                if (job.optString("conclusion") == "failure") {
+                    val jobId = job.getLong("id")
+                    val req = Request.Builder()
+                        .url("$API_BASE/repos/$owner/$repo/actions/jobs/$jobId/logs")
+                        .get()
+                        .header("Authorization", "Bearer $pat")
+                        .header("Accept", "application/vnd.github+json")
+                        .build()
+                    http.newCall(req).execute().use { resp ->
+                        if (resp.isSuccessful) {
+                            val raw = resp.body?.string().orEmpty()
+                            val errorLines = raw.lines().filter { line ->
+                                line.contains("e: ", ignoreCase = false) ||
+                                    line.contains("error:", ignoreCase = true) ||
+                                    line.contains("FAILURE:", ignoreCase = false) ||
+                                    line.contains("Unresolved reference", ignoreCase = true)
+                            }
+                            if (errorLines.isNotEmpty()) {
+                                return@runCatching errorLines.takeLast(35).joinToString("\n")
+                            }
+                            return@runCatching raw.lines().takeLast(40).joinToString("\n")
+                        }
+                    }
+                }
+            }
+            "GitHub Actions build failed. Inspect workflow logs."
+        }.getOrElse { "GitHub Actions build failed: ${it.message}" }
+    }
+
+    private fun downloadSignedApkArtifact(
         owner: String,
         repo: String,
         runId: Long,
         pat: String,
         onLog: (String) -> Unit
     ): File {
-        val artJson = JSONObject(ghRequest("GET", "/repos/$owner/$repo/actions/runs/$runId/artifacts", pat))
-        val artifacts = artJson.optJSONArray("artifacts")
-            ?: throw IllegalStateException("No artifacts produced by build run #$runId")
-        if (artifacts.length() == 0) throw IllegalStateException("Build succeeded but no APK artifact was uploaded.")
+        val artifactsJson = apiGetJson("$API_BASE/repos/$owner/$repo/actions/runs/$runId/artifacts", pat)
+        val arr = artifactsJson.optJSONArray("artifacts") ?: JSONArray()
+        if (arr.length() == 0) throw IllegalStateException("No APK artifact uploaded by workflow.")
+        val artifact = arr.getJSONObject(0)
+        val downloadUrl = artifact.getString("archive_download_url")
+        val artifactName = artifact.optString("name", "app-release-signed")
+        onLog("Downloading artifact '$artifactName'...")
 
-        val targetArt = artifacts.getJSONObject(0)
-        val downloadUrl = targetArt.getString("archive_download_url")
-        onLog("Downloading artifact '${targetArt.optString("name")}'...")
-
-        // Follow GitHub's 302 redirect without sending Authorization header to external storage URL
-        val initConn = (URL(downloadUrl).openConnection() as HttpURLConnection).apply {
-            instanceFollowRedirects = false
-            requestMethod = "GET"
-            connectTimeout = 10_000
-            readTimeout = 30_000
-            setRequestProperty("Authorization", "Bearer $pat")
-            setRequestProperty("Accept", "application/vnd.github+json")
-            setRequestProperty("User-Agent", "ApkKiln-Studio/1.0")
-        }
-        val code = initConn.responseCode
-        val finalStream = if (code in 300..399) {
-            val redirectUrl = initConn.getHeaderField("Location")
-                ?: throw IllegalStateException("Missing artifact redirect URL")
-            val dlConn = (URL(redirectUrl).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 10_000
-                readTimeout = 60_000
-            }
-            dlConn.inputStream
-        } else if (code in 200..299) {
-            initConn.inputStream
-        } else {
-            throw IllegalStateException("Artifact download HTTP $code")
+        val buildsDir = File(appContext.cacheDir, "builds").apply { mkdirs() }
+        val zipFile = File(buildsDir, "artifact_$runId.zip")
+        val req = Request.Builder()
+            .url(downloadUrl)
+            .get()
+            .header("Authorization", "Bearer $pat")
+            .header("Accept", "application/vnd.github+json")
+            .build()
+        http.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) throw IllegalStateException("Artifact download HTTP ${resp.code}")
+            resp.body?.byteStream()?.use { input ->
+                FileOutputStream(zipFile).use { output -> input.copyTo(output) }
+            } ?: throw IllegalStateException("Empty artifact stream")
         }
 
-        val outDir = File(context.cacheDir, "built_apks").apply { mkdirs() }
+        // Safely extract .apk file from artifact zip (with Zip Slip confinement)
+        val canonicalBuilds = buildsDir.canonicalFile
+        val canonicalPrefix = canonicalBuilds.path + File.separator
         var extractedApk: File? = null
-        ZipInputStream(finalStream).use { zis ->
+        ZipInputStream(zipFile.inputStream()).use { zis ->
             var entry = zis.nextEntry
             while (entry != null) {
                 if (!entry.isDirectory && entry.name.endsWith(".apk", ignoreCase = true)) {
-                    val outFile = File(outDir, "${vfs.getActiveProject().name.replace(" ", "_")}_cloud.apk")
+                    val safeName = File(entry.name).name.replace(Regex("[^A-Za-z0-9._-]"), "_")
+                    val outFile = File(buildsDir, safeName).canonicalFile
+                    if (!outFile.path.startsWith(canonicalPrefix)) {
+                        throw SecurityException("Blocked unsafe zip entry: ${entry.name}")
+                    }
                     FileOutputStream(outFile).use { fos -> zis.copyTo(fos) }
                     extractedApk = outFile
                     break
@@ -501,64 +554,46 @@ class GitHubActionsBuilder(
                 entry = zis.nextEntry
             }
         }
-        return extractedApk ?: throw IllegalStateException("Artifact zip did not contain an .apk file.")
+        zipFile.delete()
+        return extractedApk ?: throw IllegalStateException("Downloaded artifact zip did not contain an .apk file.")
     }
 
-    private fun extractFailedJobErrors(owner: String, repo: String, jobId: Long?, pat: String): String {
-        if (jobId == null) return ""
+    private fun checkSecretExists(owner: String, repo: String, secretName: String, pat: String): Boolean {
+        val req = Request.Builder()
+            .url("$API_BASE/repos/$owner/$repo/actions/secrets/$secretName")
+            .get()
+            .header("Authorization", "Bearer $pat")
+            .header("Accept", "application/vnd.github+json")
+            .build()
         return runCatching {
-            val conn = (URL("$API_BASE/repos/$owner/$repo/actions/jobs/$jobId/logs").openConnection() as HttpURLConnection).apply {
-                instanceFollowRedirects = false
-                setRequestProperty("Authorization", "Bearer $pat")
-                setRequestProperty("Accept", "application/vnd.github+json")
-                setRequestProperty("User-Agent", "ApkKiln-Studio/1.0")
-            }
-            val rawLog = if (conn.responseCode in 300..399) {
-                val loc = conn.getHeaderField("Location") ?: return@runCatching ""
-                URL(loc).openStream().bufferedReader().use { it.readText() }
-            } else if (conn.responseCode in 200..299) {
-                conn.inputStream.bufferedReader().use { it.readText() }
-            } else ""
-
-            rawLog.lines()
-                .filter { line ->
-                    line.contains("e: ", ignoreCase = false) ||
-                        line.contains("Unresolved reference", ignoreCase = true) ||
-                        line.contains("FAILURE:", ignoreCase = true) ||
-                        line.contains("ERROR:", ignoreCase = true) ||
-                        line.contains(".kt:", ignoreCase = true)
-                }
-                .takeLast(25)
-                .joinToString("\n")
-        }.getOrDefault("")
+            http.newCall(req).execute().use { it.code == 200 }
+        }.getOrDefault(false)
     }
 
-    private fun ghRequest(method: String, path: String, pat: String, body: String? = null): String {
-        val conn = (URL("$API_BASE$path").openConnection() as HttpURLConnection).apply {
-            requestMethod = method
-            connectTimeout = 10_000
-            readTimeout = 25_000
-            setRequestProperty("Authorization", "Bearer $pat")
-            setRequestProperty("Accept", "application/vnd.github+json")
-            setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
-            setRequestProperty("User-Agent", "ApkKiln-Studio/1.0")
-            if (body != null) {
-                doOutput = true
-                setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+    private fun apiGetJson(url: String, pat: String): JSONObject {
+        val body = apiRequest("GET", url, pat, null)
+        return JSONObject(body)
+    }
+
+    private fun apiRequest(method: String, url: String, pat: String, bodyJson: String?): String {
+        val builder = Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer $pat")
+            .header("Accept", "application/vnd.github+json")
+            .header("X-GitHub-Api-Version", "2022-11-28")
+        when (method) {
+            "GET" -> builder.get()
+            "POST" -> builder.post((bodyJson ?: "{}").toRequestBody(JSON_MEDIA))
+            "PUT" -> builder.put((bodyJson ?: "{}").toRequestBody(JSON_MEDIA))
+            "PATCH" -> builder.patch((bodyJson ?: "{}").toRequestBody(JSON_MEDIA))
+            else -> throw IllegalArgumentException("Unsupported method $method")
+        }
+        http.newCall(builder.build()).execute().use { resp ->
+            val raw = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                throw IllegalStateException("GitHub API $method HTTP ${resp.code}: ${raw.take(260)}")
             }
+            return raw
         }
-        if (body != null) {
-            OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use {
-                it.write(body)
-                it.flush()
-            }
-        }
-        val code = conn.responseCode
-        if (code == 204) return "{}"
-        if (code !in 200..299) {
-            val err = conn.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty().take(320)
-            throw IllegalStateException("GitHub API $method $path -> HTTP $code: $err")
-        }
-        return conn.inputStream.bufferedReader().use { it.readText() }
     }
 }

@@ -1,0 +1,1 @@
+Local-first Android IDE & AI App Studio with zero-key AI, Ollama, and APK builds

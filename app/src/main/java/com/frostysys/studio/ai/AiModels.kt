@@ -1,21 +1,36 @@
 package com.frostysys.studio.ai
 
-enum class ModelSmartnessTier(val label: String, val badge: String, val description: String) {
-    ARCHITECT(
-        label = "Architect",
-        badge = "ARCH",
-        description = "Plans architecture, wires navigation, heals compiler errors, spawns workers"
-    ),
-    BUILDER(
-        label = "Builder",
-        badge = "BUILD",
-        description = "Implements single feature screens & ViewModels (<= 180 lines per turn)"
-    ),
-    WORKER(
-        label = "Worker",
-        badge = "WORK",
-        description = "Fast single-file edits: Theme.kt, strings.xml, models, surgical patches"
-    )
+import java.util.Locale
+
+enum class ModelSmartnessTier(val label: String, val badge: String) {
+    ARCHITECT(label = "Architect", badge = "ARCHITECT"),
+    BUILDER(label = "Builder", badge = "BUILDER"),
+    WORKER(label = "Worker", badge = "WORKER");
+
+    companion object {
+        private val ARCHITECT_TOKENS = listOf(
+            "pro", "opus", "o1", "o3", "gpt-5", "gpt-4o", "r1", "reasoner",
+            "thinking", "ultra", "550b", "397b", "120b", "70b", "72b", "glm-5"
+        )
+        private val WORKER_TOKENS = listOf(
+            "lite", "nano", "haiku", "mini", "lightning", "ember", "flint",
+            "9b", "8b", "7b", "3b", "fast"
+        )
+        private val BUILDER_TOKENS = listOf(
+            "sonnet", "flash", "coder", "27b", "32b", "24b", "medium"
+        )
+
+        fun classifyModel(modelId: String): ModelSmartnessTier {
+            val lower = modelId.lowercase(Locale.US)
+            if (WORKER_TOKENS.any { lower.contains(it) }) return WORKER
+            if (ARCHITECT_TOKENS.any { lower.contains(it) }) return ARCHITECT
+            if (BUILDER_TOKENS.any { lower.contains(it) }) return BUILDER
+            return BUILDER
+        }
+
+        fun fromNameOrNull(name: String?): ModelSmartnessTier? =
+            entries.firstOrNull { it.name.equals(name?.trim(), ignoreCase = true) }
+    }
 }
 
 enum class ProviderKind(
@@ -32,16 +47,8 @@ enum class ProviderKind(
         id = "kilo",
         displayName = "Kilo Gateway",
         isFreeZeroKey = true,
-        defaultBaseUrl = "https://api.kilo.ai/api/gateway",
+        defaultBaseUrl = "https://ai-gateway.kilo.ai/api/v1",
         defaultModelId = "kilo-auto/free",
-        requiresApiKey = false
-    ),
-    FREELM(
-        id = "freellm",
-        displayName = "FreeLLM API",
-        isFreeZeroKey = true,
-        defaultBaseUrl = "https://apifreellm.com/api",
-        defaultModelId = "freellm-auto",
         requiresApiKey = false
     ),
     OVH(
@@ -68,14 +75,22 @@ enum class ProviderKind(
         defaultModelId = "gemma-4-31b-heretic",
         requiresApiKey = false
     ),
+    FREELM(
+        id = "freellm",
+        displayName = "FreeLLM API",
+        isFreeZeroKey = true,
+        defaultBaseUrl = "https://apifreellm.com/api",
+        defaultModelId = "freellm-auto",
+        requiresApiKey = false
+    ),
 
     // BYOK & Local Presets
     GEMINI(
         id = "gemini",
-        displayName = "Google Gemini (Native)",
+        displayName = "Google Gemini",
         isFreeZeroKey = false,
         defaultBaseUrl = "https://generativelanguage.googleapis.com/v1beta",
-        defaultModelId = "gemini-2.5-flash",
+        defaultModelId = "gemini-3.5-flash-lite",
         requiresApiKey = true
     ),
     OPENAI(
@@ -107,13 +122,13 @@ enum class ProviderKind(
         displayName = "Ollama (LAN)",
         isFreeZeroKey = false,
         defaultBaseUrl = "http://192.168.1.100:11434/v1",
-        defaultModelId = "qwen2.5-coder:14b",
+        defaultModelId = "qwen2.5-coder:7b",
         requiresApiKey = false,
         isLocalPreset = true
     ),
     LOCALHOST(
         id = "localhost",
-        displayName = "Localhost Server",
+        displayName = "Localhost (127.0.0.1)",
         isFreeZeroKey = false,
         defaultBaseUrl = "http://127.0.0.1:8080/v1",
         defaultModelId = "local-model",
@@ -143,7 +158,9 @@ data class ProviderConfig(
     val modelId: String,
     val hasApiKey: Boolean,
     val fetchedModels: List<String> = emptyList(),
-    val reliabilityScore: Int = 85
+    val reliabilityScore: Int = 85,
+    val assignedTier: ModelSmartnessTier = ModelSmartnessTier.classifyModel(modelId),
+    val hasManualTierOverride: Boolean = false
 )
 
 data class TierRoutingConfig(
@@ -178,7 +195,7 @@ data class AiCompletionResult(
 data class FreeModelSpec(
     val id: String,
     val displayName: String,
-    val provider: String, // "kilo", "freellm", "ovh", "pollinations", "aihorde"
+    val provider: String, // "kilo", "ovh", "pollinations", "aihorde", "freellm"
     val openAiModelId: String,
     val tierAffinity: ModelSmartnessTier,
     val baseReliability: Int,

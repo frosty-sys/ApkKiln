@@ -1,5 +1,6 @@
 package com.frostysys.studio.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
@@ -48,7 +49,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,9 +56,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.frostysys.studio.ui.tabs.BuildTab
 import com.frostysys.studio.ui.tabs.FilesTab
 import com.frostysys.studio.ui.tabs.ModelsTab
@@ -74,10 +76,14 @@ private fun StudioTabDestination.icon(): ImageVector = when (this) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun StudioApp(viewModel: StudioViewModel) {
-    val state by viewModel.uiState.collectAsState()
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     var showProjectSheet by remember { mutableStateOf(false) }
     var showCreateProjectDialog by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = state.activeTab != StudioTabDestination.STUDIO) {
+        viewModel.selectTab(StudioTabDestination.STUDIO)
+    }
 
     LaunchedEffect(state.snackbarMessage) {
         val msg = state.snackbarMessage
@@ -104,6 +110,7 @@ fun StudioApp(viewModel: StudioViewModel) {
                             NavigationBarItem(
                                 selected = selected,
                                 onClick = { viewModel.selectTab(tab) },
+                                modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}"),
                                 icon = {
                                     Icon(
                                         imageVector = tab.icon(),
@@ -139,6 +146,7 @@ fun StudioApp(viewModel: StudioViewModel) {
                             NavigationRailItem(
                                 selected = selected,
                                 onClick = { viewModel.selectTab(tab) },
+                                modifier = Modifier.testTag("nav_rail_${tab.name.lowercase()}"),
                                 icon = { Icon(tab.icon(), contentDescription = tab.label) },
                                 label = {
                                     Text(
@@ -198,23 +206,18 @@ fun StudioApp(viewModel: StudioViewModel) {
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Android Projects",
-                            style = MaterialTheme.typography.headlineSmall
-                        )
-                        Text(
-                            text = "Pre-seeded Kotlin + Compose + Material 3 starter VFS",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                    Text(
+                        text = "Projects",
+                        style = MaterialTheme.typography.headlineSmall,
+                        modifier = Modifier.weight(1f)
+                    )
                     FilledTonalButton(
                         onClick = {
                             showProjectSheet = false
                             showCreateProjectDialog = true
                         },
-                        shape = RoundedCornerShape(16.dp)
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.testTag("new_project_button")
                     ) {
                         Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
@@ -290,30 +293,24 @@ fun StudioApp(viewModel: StudioViewModel) {
         AlertDialog(
             onDismissRequest = { showCreateProjectDialog = false },
             shape = RoundedCornerShape(28.dp),
-            title = { Text("New Android App Project") },
+            title = { Text("New Project") },
             text = {
                 Column {
-                    Text(
-                        text = "Initializes immediately with Gradle, Compose, Material 3, and GitHub Actions workflows.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(Modifier.height(12.dp))
                     OutlinedTextField(
                         value = newAppName,
                         onValueChange = { newAppName = it },
                         label = { Text("App Name") },
                         placeholder = { Text("FocusTimer") },
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().testTag("new_project_name_input")
                     )
                     Spacer(Modifier.height(10.dp))
                     OutlinedTextField(
                         value = newPkg,
                         onValueChange = { newPkg = it },
-                        label = { Text("Application ID / Package") },
+                        label = { Text("Package Name") },
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().testTag("new_project_pkg_input")
                     )
                 }
             },
@@ -325,9 +322,10 @@ fun StudioApp(viewModel: StudioViewModel) {
                             packageName = newPkg.ifBlank { "com.example.aiapp" }
                         )
                         showCreateProjectDialog = false
-                    }
+                    },
+                    modifier = Modifier.testTag("confirm_create_project_button")
                 ) {
-                    Text("Create Project")
+                    Text("Create")
                 }
             },
             dismissButton = {

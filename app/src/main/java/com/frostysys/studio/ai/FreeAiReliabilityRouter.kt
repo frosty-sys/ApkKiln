@@ -14,11 +14,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.OutputStreamWriter
-import java.net.HttpURLConnection
-import java.net.URL
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -26,22 +26,42 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * Evolved from `RnaFreeAiRouter`:
- * Zero-Key Free AI Reliability Router supporting:
- * - Kilo Gateway (`kilo-auto/free` + live `/models`)
- * - FreeLLM API (`https://apifreellm.com/api/chat`)
- * - OVHcloud AI (`Qwen3.5-397B`, `Qwen3.6-27B`, `Qwen3.5-9B`, `Mistral-Small-3.2-24B`, live `/v1/models`)
- * - Pollinations.ai (`openai`, `qwen-coder`, `deepseek`, live `/models`)
- * - AI Horde community cluster (live online worker models)
+ * Adaptive Zero-Key Free AI Reliability Router (evolved from RnaFreeAiRouter):
+ * - Tier 1: Kilo Gateway (`https://ai-gateway.kilo.ai/api/v1/chat/completions` + fallback)
+ * - Tier 2: OVHcloud AI (`Qwen3.5-9B`, `Meta-Llama-3_3-70B-Instruct`, `Qwen3.6-27B`, `Qwen3.5-397B-A17B`,
+ *           `Mistral-Small-3.2-24B-Instruct-2506`, `gpt-oss-120b`, `gpt-oss-20b`)
+ * - Tier 3 & Pass 3 Safety Net: Pollinations.ai (`private: true`)
+ * - Tier 4: AI Horde Volunteer Cluster
+ * - FreeLLM API backup
  *
- * Preserves Bayesian empirical smoothing (K=2.0) + recency EWMA (alpha=0.35) + latency bonus +
- * transient failure cooldowns + `1,600ms` hedged fast-start race across top 2 distinct enabled providers.
+ * Uses Bayesian empirical smoothing (K=2.0) + recency EWMA (alpha=0.35 / 0.25 on 429) +
+ * proof bonus + latency adjustment + time-decaying consecutive-failure penalty +
+ * 1,600ms hedged fast-start race across top 2 distinct enabled providers.
  */
 object FreeAiReliabilityRouter {
     private const val TAG = "FreeAiReliabilityRouter"
     private const val KEY_METRICS_JSON = "free_router_metrics_v1"
     private const val KEY_DISABLED_PROVIDERS = "free_router_disabled_providers"
-    private const val LIVE_CATALOG_TTL_MS = 30 * 60_000L
+    private const val LIVE_CATALOG_TTL_MS = 20 * 60_000L
+    private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+
+    private val KILO_OFFLINE_FALLBACK = listOf(
+        "kilo-auto/free",
+        "nvidia/nemotron-3.5-lightning:free",
+        "nvidia/nemotron-3-ultra-550b-a55b:free",
+        "z-ai/glm-5.3:free",
+        "openrouter/free"
+    )
+
+    private val OVH_OFFLINE_FALLBACK = listOf(
+        "Qwen3.5-397B-A17B",
+        "Qwen3.6-27B",
+        "Meta-Llama-3_3-70B-Instruct",
+        "Mistral-Small-3.2-24B-Instruct-2506",
+        "gpt-oss-120b",
+        "gpt-oss-20b",
+        "Qwen3.5-9B"
+    )
 
     private val warmupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val kiloRefreshing = AtomicBoolean(false)
@@ -59,28 +79,31 @@ object FreeAiReliabilityRouter {
     @Volatile private var cachedHordeAt: Long = 0L
 
     val CATALOG: List<FreeModelSpec> = listOf(
-        // Kilo Gateway (Tier 1 cold-start default)
-        FreeModelSpec("kilo-auto", "Kilo Auto Free", "kilo", "kilo-auto/free", ModelSmartnessTier.ARCHITECT, 94, "256K", "200/hr"),
-        FreeModelSpec("kilo-ultra", "Nemotron 3 Ultra 550B", "kilo", "nvidia/nemotron-3-ultra-550b-a55b:free", ModelSmartnessTier.ARCHITECT, 91, "1M", "200/hr"),
-        FreeModelSpec("kilo-coder", "Qwen 3 Coder Free", "kilo", "qwen/qwen3-coder:free", ModelSmartnessTier.BUILDER, 92, "256K", "200/hr"),
-        FreeModelSpec("kilo-lightning", "Nemotron 3.5 Lightning", "kilo", "nvidia/nemotron-3-nano-30b-a3b:free", ModelSmartnessTier.WORKER, 91, "1M", "200/hr"),
+        // Tier 1: Kilo Gateway
+        FreeModelSpec("kilo-auto", "Kilo Auto Free", "kilo", "kilo-auto/free", ModelSmartnessTier.ARCHITECT, 95, "256K", "200/hr"),
+        FreeModelSpec("kilo-ultra", "Nemotron 3 Ultra 550B", "kilo", "nvidia/nemotron-3-ultra-550b-a55b:free", ModelSmartnessTier.ARCHITECT, 92, "1M", "200/hr"),
+        FreeModelSpec("kilo-glm", "GLM 5.3 Free", "kilo", "z-ai/glm-5.3:free", ModelSmartnessTier.BUILDER, 91, "200K", "200/hr"),
+        FreeModelSpec("kilo-lightning", "Nemotron 3.5 Lightning", "kilo", "nvidia/nemotron-3.5-lightning:free", ModelSmartnessTier.WORKER, 91, "1M", "200/hr"),
 
-        // FreeLLM API
-        FreeModelSpec("freellm-auto", "FreeLLM Auto", "freellm", "freellm-auto", ModelSmartnessTier.BUILDER, 84, "64K", "Free"),
+        // Tier 2: OVHcloud AI
+        FreeModelSpec("ovh-qwen-397b", "Qwen 3.5 397B", "ovh", "Qwen3.5-397B-A17B", ModelSmartnessTier.ARCHITECT, 86, "262K", "2 RPM"),
+        FreeModelSpec("ovh-llama-70b", "Llama 3.3 70B", "ovh", "Meta-Llama-3_3-70B-Instruct", ModelSmartnessTier.ARCHITECT, 85, "128K", "2 RPM"),
+        FreeModelSpec("ovh-gpt-oss-120b", "GPT-OSS 120B", "ovh", "gpt-oss-120b", ModelSmartnessTier.ARCHITECT, 84, "128K", "2 RPM"),
+        FreeModelSpec("ovh-qwen-27b", "Qwen 3.6 27B", "ovh", "Qwen3.6-27B", ModelSmartnessTier.BUILDER, 85, "262K", "2 RPM"),
+        FreeModelSpec("ovh-mistral-24b", "Mistral Small 3.2 24B", "ovh", "Mistral-Small-3.2-24B-Instruct-2506", ModelSmartnessTier.BUILDER, 83, "128K", "2 RPM"),
+        FreeModelSpec("ovh-gpt-oss-20b", "GPT-OSS 20B", "ovh", "gpt-oss-20b", ModelSmartnessTier.BUILDER, 82, "128K", "2 RPM"),
+        FreeModelSpec("ovh-qwen-9b", "Qwen 3.5 9B", "ovh", "Qwen3.5-9B", ModelSmartnessTier.WORKER, 85, "262K", "2 RPM"),
 
-        // OVHcloud AI
-        FreeModelSpec("ovh-qwen-397b", "Qwen 3.5 397B", "ovh", "Qwen3.5-397B-A17B", ModelSmartnessTier.ARCHITECT, 82, "262K", "2 RPM"),
-        FreeModelSpec("ovh-qwen-27b", "Qwen 3.6 27B", "ovh", "Qwen3.6-27B", ModelSmartnessTier.BUILDER, 81, "262K", "2 RPM"),
-        FreeModelSpec("ovh-mistral-24b", "Mistral Small 3.2 24B", "ovh", "Mistral-Small-3.2-24B-Instruct-2506", ModelSmartnessTier.BUILDER, 80, "128K", "2 RPM"),
-        FreeModelSpec("ovh-qwen-9b", "Qwen 3.5 9B", "ovh", "Qwen3.5-9B", ModelSmartnessTier.WORKER, 83, "262K", "2 RPM"),
+        // Tier 3 & Pass 3 Safety Net: Pollinations.ai
+        FreeModelSpec("pollinations-openai-large", "Pollinations OpenAI Large", "pollinations", "openai-large", ModelSmartnessTier.ARCHITECT, 77, "128K", "Free"),
+        FreeModelSpec("pollinations-qwen-coder", "Pollinations Qwen Coder", "pollinations", "qwen-coder", ModelSmartnessTier.BUILDER, 78, "128K", "Free"),
+        FreeModelSpec("pollinations-openai-fast", "Pollinations OpenAI Fast", "pollinations", "openai-fast", ModelSmartnessTier.WORKER, 78, "128K", "Free"),
 
-        // Pollinations.ai
-        FreeModelSpec("pollinations-openai-large", "Pollinations OpenAI Large", "pollinations", "openai-large", ModelSmartnessTier.ARCHITECT, 74, "128K", "Free"),
-        FreeModelSpec("pollinations-qwen-coder", "Pollinations Qwen Coder", "pollinations", "qwen-coder", ModelSmartnessTier.BUILDER, 75, "128K", "Free"),
-        FreeModelSpec("pollinations-openai-fast", "Pollinations OpenAI Fast", "pollinations", "openai-fast", ModelSmartnessTier.WORKER, 76, "128K", "Free"),
+        // Tier 4: AI Horde Volunteer Cluster
+        FreeModelSpec("aihorde-gemma", "AI Horde Cluster", "aihorde", "gemma-4-31b-heretic", ModelSmartnessTier.WORKER, 64, "32K", "Cluster"),
 
-        // AI Horde backup pool
-        FreeModelSpec("aihorde-gemma", "AI Horde Gemma 31B", "aihorde", "gemma-4-31b-heretic", ModelSmartnessTier.WORKER, 60, "32K", "Cluster")
+        // FreeLLM Backup
+        FreeModelSpec("freellm-auto", "FreeLLM Auto", "freellm", "freellm-auto", ModelSmartnessTier.BUILDER, 72, "64K", "Free")
     )
 
     fun preWarmCatalogs(context: Context) {
@@ -118,8 +141,8 @@ object FreeAiReliabilityRouter {
     }
 
     fun getCachedCatalogForProvider(providerId: String): List<String> = when (providerId.lowercase(Locale.US)) {
-        "kilo" -> cachedKiloModels.ifEmpty { listOf("kilo-auto/free", "qwen/qwen3-coder:free", "nvidia/nemotron-3-nano-30b-a3b:free") }
-        "ovh" -> cachedOvhModels.ifEmpty { listOf("Qwen3.5-397B-A17B", "Qwen3.6-27B", "Mistral-Small-3.2-24B-Instruct-2506", "Qwen3.5-9B") }
+        "kilo" -> cachedKiloModels.ifEmpty { KILO_OFFLINE_FALLBACK }
+        "ovh" -> cachedOvhModels.ifEmpty { OVH_OFFLINE_FALLBACK }
         "pollinations" -> cachedPollinationsModels.ifEmpty { listOf("openai", "openai-large", "openai-fast", "qwen-coder", "deepseek") }
         "aihorde" -> cachedHordeModels.ifEmpty { listOf("gemma-4-31b-heretic", "llama-3.2-3b") }
         "freellm" -> listOf("freellm-auto")
@@ -196,7 +219,7 @@ object FreeAiReliabilityRouter {
 
     /**
      * Runs a zero-key completion using the reliability-ranked pool + 1,600ms hedged fast-start race
-     * across the top 2 distinct enabled free providers.
+     * across the top 2 distinct enabled free providers, with Pollinations.ai as Pass 3 safety net.
      */
     suspend fun generateWithHedgedFreePool(
         context: Context,
@@ -204,7 +227,8 @@ object FreeAiReliabilityRouter {
         tier: ModelSmartnessTier,
         noReasoning: Boolean,
         forcedProviderId: String? = null,
-        forcedModelId: String? = null
+        forcedModelId: String? = null,
+        maxTokens: Int = 3600
     ): AiCompletionResult = withContext(Dispatchers.IO) {
         val ranked = getRuntimeStates(context, tier).filter { state ->
             state.enabled && (forcedProviderId == null || state.spec.provider.equals(forcedProviderId, ignoreCase = true))
@@ -234,7 +258,8 @@ object FreeAiReliabilityRouter {
                     modelOverride = modelOverride,
                     messages = messages,
                     noReasoning = noReasoning,
-                    tier = tier
+                    tier = tier,
+                    maxTokens = maxTokens
                 )
                 val latency = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
                 val newRel = recordSuccess(context, spec.id, latency)
@@ -251,7 +276,7 @@ object FreeAiReliabilityRouter {
             }
         }
 
-        // 1,600ms hedged fast-start race across top 2 distinct enabled providers
+        // Pass 1: 1,600ms hedged fast-start race across top 2 distinct enabled providers
         if (distinctQueue.size >= 2 && forcedProviderId == null) {
             val first = distinctQueue[0]
             val second = distinctQueue[1]
@@ -284,11 +309,19 @@ object FreeAiReliabilityRouter {
             attempt(distinctQueue.first())?.let { return@withContext it }
         }
 
-        // Remaining distinct providers sequentially
+        // Pass 2: Remaining distinct providers sequentially
         for (i in (if (forcedProviderId == null) 2 else 1) until distinctQueue.size) {
             val candidate = distinctQueue[i]
             if (candidate.spec.provider in rateLimited) continue
             attempt(candidate)?.let { return@withContext it }
+        }
+
+        // Pass 3 Safety Net: Pollinations.ai fallback if not already rate-limited
+        if (forcedProviderId == null && isProviderEnabled(context, "pollinations") && "pollinations" !in rateLimited) {
+            val safetySpec = CATALOG.first { it.provider == "pollinations" }
+            runCatching {
+                dispatchFreeProvider(safetySpec, "openai", messages, noReasoning, tier, maxTokens)
+            }.getOrNull()?.let { return@withContext it }
         }
 
         throw IllegalStateException(
@@ -301,27 +334,44 @@ object FreeAiReliabilityRouter {
         modelOverride: String?,
         messages: List<ChatTurnMessage>,
         noReasoning: Boolean,
-        tier: ModelSmartnessTier
+        tier: ModelSmartnessTier,
+        maxTokens: Int
     ): AiCompletionResult {
         return when (spec.provider) {
             "kilo" -> {
                 val resolvedModel = modelOverride ?: resolveKiloModel(spec)
-                AiHttpClient.callOpenAiCompatible(
-                    endpointUrl = "https://api.kilo.ai/api/gateway/chat/completions",
-                    apiKey = "anonymous",
-                    modelId = resolvedModel,
-                    providerId = "kilo",
-                    providerName = "Kilo Gateway",
-                    messages = messages,
-                    noReasoning = noReasoning,
-                    tier = tier,
-                    extraHeaders = mapOf(
-                        "HTTP-Referer" to "https://apkkiln.local",
-                        "X-Title" to "ApkKiln Studio"
-                    )
+                val headers = mapOf(
+                    "HTTP-Referer" to "https://apkkiln.app",
+                    "X-Title" to "ApkKiln Studio"
                 )
+                try {
+                    AiHttpClient.callOpenAiCompatible(
+                        endpointUrl = "https://ai-gateway.kilo.ai/api/v1/chat/completions",
+                        apiKey = "anonymous",
+                        modelId = resolvedModel,
+                        providerId = "kilo",
+                        providerName = "Kilo Gateway",
+                        messages = messages,
+                        noReasoning = noReasoning,
+                        tier = tier,
+                        extraHeaders = headers,
+                        maxTokens = maxTokens
+                    )
+                } catch (_: Exception) {
+                    AiHttpClient.callOpenAiCompatible(
+                        endpointUrl = "https://api.kilo.ai/api/gateway/chat/completions",
+                        apiKey = "anonymous",
+                        modelId = resolvedModel,
+                        providerId = "kilo",
+                        providerName = "Kilo Gateway",
+                        messages = messages,
+                        noReasoning = noReasoning,
+                        tier = tier,
+                        extraHeaders = headers,
+                        maxTokens = maxTokens
+                    )
+                }
             }
-            "freellm" -> callFreeLlmEndpoint(messages, noReasoning, tier)
             "ovh" -> {
                 val resolvedModel = modelOverride ?: resolveOvhModel(spec)
                 AiHttpClient.callOpenAiCompatible(
@@ -332,7 +382,8 @@ object FreeAiReliabilityRouter {
                     providerName = "OVHcloud AI",
                     messages = messages,
                     noReasoning = noReasoning,
-                    tier = tier
+                    tier = tier,
+                    maxTokens = maxTokens
                 )
             }
             "pollinations" -> {
@@ -345,10 +396,13 @@ object FreeAiReliabilityRouter {
                     providerName = "Pollinations.ai",
                     messages = messages,
                     noReasoning = noReasoning,
-                    tier = tier
+                    tier = tier,
+                    extraBodyFields = mapOf("private" to true),
+                    maxTokens = maxTokens
                 )
             }
             "aihorde" -> callAiHorde(spec, messages, noReasoning, tier)
+            "freellm" -> callFreeLlmEndpoint(messages, noReasoning, tier)
             else -> throw IllegalStateException("Unsupported free provider: ${spec.provider}")
         }
     }
@@ -358,49 +412,41 @@ object FreeAiReliabilityRouter {
         noReasoning: Boolean,
         tier: ModelSmartnessTier
     ): AiCompletionResult {
-        val combined = messages.joinToString("\n\n") { "${it.role.uppercase(Locale.US)}:\n${it.content}" }
+        val prepared = AiHttpClient.applyNoReasoningDirective(messages, noReasoning)
+        val combined = prepared.joinToString("\n\n") { "${it.role.uppercase(Locale.US)}:\n${it.content}" }
         val startMs = System.currentTimeMillis()
-        val conn = (URL("https://apifreellm.com/api/chat").openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            connectTimeout = 5_000
-            readTimeout = 20_000
-            doOutput = true
-            setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-            setRequestProperty("Accept", "application/json")
-            setRequestProperty("User-Agent", "ApkKiln-Studio/1.0")
-        }
         val payload = JSONObject().put("message", combined.take(12_000))
-        OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use {
-            it.write(payload.toString())
-            it.flush()
+        val req = Request.Builder()
+            .url("https://apifreellm.com/api/chat")
+            .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+            .header("Accept", "application/json")
+            .header("User-Agent", "ApkKiln-Studio/1.0")
+            .build()
+
+        AiHttpClient.chatClient.newCall(req).execute().use { resp ->
+            val body = resp.body?.string().orEmpty().trim()
+            if (!resp.isSuccessful) throw IllegalStateException("FreeLLM HTTP ${resp.code}: ${body.take(200)}")
+            if (AiHttpClient.isHtmlErrorPage(body)) throw IllegalStateException("FreeLLM returned HTML error page")
+            val parsed = if (body.startsWith("{")) {
+                val json = JSONObject(body)
+                json.optString("response", json.optString("message", json.optString("text", ""))).trim()
+            } else body
+            val cleanText = if (noReasoning) AiHttpClient.stripThinkBlocks(parsed) else parsed
+            if (cleanText.isBlank()) throw IllegalStateException("Empty FreeLLM response")
+            val latency = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
+            return AiCompletionResult(
+                text = cleanText,
+                providerId = "freellm",
+                providerName = "FreeLLM API",
+                modelId = "freellm-auto",
+                finishReason = "stop",
+                latencyMs = latency,
+                promptTokens = AiHttpClient.estimateTokens(combined),
+                completionTokens = AiHttpClient.estimateTokens(cleanText),
+                reliabilityScore = 72,
+                tier = tier
+            )
         }
-        val code = conn.responseCode
-        if (code !in 200..299) {
-            val err = conn.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty().take(240)
-            throw IllegalStateException("FreeLLM HTTP $code: $err")
-        }
-        val body = conn.inputStream.bufferedReader().use { it.readText() }.trim()
-        val parsed = if (body.startsWith("{")) {
-            val json = JSONObject(body)
-            json.optString("response", json.optString("message", json.optString("text", ""))).trim()
-        } else {
-            body
-        }
-        val cleanText = if (noReasoning) AiHttpClient.stripThinkBlocks(parsed) else parsed
-        if (cleanText.isBlank()) throw IllegalStateException("Empty FreeLLM response")
-        val latency = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
-        return AiCompletionResult(
-            text = cleanText,
-            providerId = "freellm",
-            providerName = "FreeLLM API",
-            modelId = "freellm-auto",
-            finishReason = "stop",
-            latencyMs = latency,
-            promptTokens = AiHttpClient.estimateTokens(combined),
-            completionTokens = AiHttpClient.estimateTokens(cleanText),
-            reliabilityScore = 84,
-            tier = tier
-        )
     }
 
     private suspend fun callAiHorde(
@@ -409,19 +455,10 @@ object FreeAiReliabilityRouter {
         noReasoning: Boolean,
         tier: ModelSmartnessTier
     ): AiCompletionResult {
-        val combined = messages.joinToString("\n\n") { "${it.role.uppercase(Locale.US)}:\n${it.content}" }
+        val prepared = AiHttpClient.applyNoReasoningDirective(messages, noReasoning)
+        val combined = prepared.joinToString("\n\n") { "${it.role.uppercase(Locale.US)}:\n${it.content}" }
         val clamped = if (combined.length > 6000) combined.take(2200) + "\n...\n" + combined.takeLast(3600) else combined
         val startMs = System.currentTimeMillis()
-        val conn = (URL("https://aihorde.net/api/v2/generate/text/async").openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            connectTimeout = 6_000
-            readTimeout = 8_000
-            doOutput = true
-            setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-            setRequestProperty("Accept", "application/json")
-            setRequestProperty("apikey", "0000000000")
-            setRequestProperty("Client-Agent", "ApkKilnStudio:1.0:android")
-        }
         val payload = JSONObject().apply {
             put("prompt", clamped)
             cachedHordeModels.firstOrNull()?.let { put("models", JSONArray().put(it)) }
@@ -433,51 +470,58 @@ object FreeAiReliabilityRouter {
                 put("temperature", 0.25)
             })
         }
-        OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(payload.toString()) }
-        val code = conn.responseCode
-        if (code !in 200..299) {
-            val err = conn.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty().take(200)
-            throw IllegalStateException("AI Horde HTTP $code: $err")
+        val submitReq = Request.Builder()
+            .url("https://aihorde.net/api/v2/generate/text/async")
+            .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+            .header("Accept", "application/json")
+            .header("apikey", "0000000000")
+            .header("Client-Agent", "ApkKilnStudio:1.0:android")
+            .build()
+
+        val jobId = AiHttpClient.catalogClient.newCall(submitReq).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) throw IllegalStateException("AI Horde HTTP ${resp.code}: ${body.take(180)}")
+            JSONObject(body).optString("id")
         }
-        val jobId = JSONObject(conn.inputStream.bufferedReader().use { it.readText() }).optString("id")
         if (jobId.isBlank()) throw IllegalStateException("AI Horde missing job id")
 
         repeat(12) {
             delay(1_250L)
-            val pollConn = (URL("https://aihorde.net/api/v2/generate/text/status/$jobId").openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 5_000
-                readTimeout = 5_000
-                setRequestProperty("Client-Agent", "ApkKilnStudio:1.0:android")
-            }
-            if (pollConn.responseCode in 200..299) {
-                val json = JSONObject(pollConn.inputStream.bufferedReader().use { it.readText() })
-                if (json.optBoolean("done", false)) {
-                    val rawText = json.optJSONArray("generations")?.optJSONObject(0)?.optString("text", "")?.trim().orEmpty()
-                    val clean = if (noReasoning) AiHttpClient.stripThinkBlocks(rawText) else rawText
-                    if (clean.isNotBlank()) {
-                        val latency = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
-                        return AiCompletionResult(
-                            text = clean,
-                            providerId = "aihorde",
-                            providerName = "AI Horde",
-                            modelId = spec.openAiModelId,
-                            finishReason = "stop",
-                            latencyMs = latency,
-                            promptTokens = AiHttpClient.estimateTokens(clamped),
-                            completionTokens = AiHttpClient.estimateTokens(clean),
-                            reliabilityScore = 60,
-                            tier = tier
-                        )
+            val pollReq = Request.Builder()
+                .url("https://aihorde.net/api/v2/generate/text/status/$jobId")
+                .get()
+                .header("Client-Agent", "ApkKilnStudio:1.0:android")
+                .build()
+            AiHttpClient.catalogClient.newCall(pollReq).execute().use { resp ->
+                if (resp.isSuccessful) {
+                    val json = JSONObject(resp.body?.string().orEmpty())
+                    if (json.optBoolean("done", false)) {
+                        val rawText = json.optJSONArray("generations")?.optJSONObject(0)?.optString("text", "")?.trim().orEmpty()
+                        val clean = if (noReasoning) AiHttpClient.stripThinkBlocks(rawText) else rawText
+                        if (clean.isNotBlank()) {
+                            val latency = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
+                            return AiCompletionResult(
+                                text = clean,
+                                providerId = "aihorde",
+                                providerName = "AI Horde",
+                                modelId = spec.openAiModelId,
+                                finishReason = "stop",
+                                latencyMs = latency,
+                                promptTokens = AiHttpClient.estimateTokens(clamped),
+                                completionTokens = AiHttpClient.estimateTokens(clean),
+                                reliabilityScore = 64,
+                                tier = tier
+                            )
+                        }
                     }
+                    if (json.optBoolean("faulted", false)) throw IllegalStateException("AI Horde job faulted")
                 }
-                if (json.optBoolean("faulted", false)) throw IllegalStateException("AI Horde job faulted")
             }
         }
         throw IllegalStateException("AI Horde queue timed out")
     }
 
-    // ── Live Catalog Warmups ──────────────────────────────────────────────────
+    // ── Live Catalog Warmups (6.5s timeout via OkHttp) ────────────────────────
 
     private fun resolveKiloModel(spec: FreeModelSpec): String {
         if (System.currentTimeMillis() - cachedKiloAt >= LIVE_CATALOG_TTL_MS) refreshKiloCatalogAsync()
@@ -485,8 +529,8 @@ object FreeAiReliabilityRouter {
         if (spec.id == "kilo-auto") return "kilo-auto/free"
         if (live.isNotEmpty()) {
             live.firstOrNull { it.equals(spec.openAiModelId, ignoreCase = true) }?.let { return it }
-            if (spec.id.contains("coder")) live.firstOrNull { it.contains("coder", ignoreCase = true) }?.let { return it }
             if (spec.id.contains("ultra")) live.firstOrNull { it.contains("ultra", ignoreCase = true) }?.let { return it }
+            if (spec.id.contains("lightning")) live.firstOrNull { it.contains("lightning", ignoreCase = true) }?.let { return it }
         }
         return spec.openAiModelId
     }
@@ -510,30 +554,43 @@ object FreeAiReliabilityRouter {
 
     private fun fetchKiloModelsNow() {
         try {
-            val conn = (URL("https://api.kilo.ai/api/gateway/models").openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 4_000
-                readTimeout = 5_000
-                setRequestProperty("Authorization", "Bearer anonymous")
-                setRequestProperty("Accept", "application/json")
-            }
-            if (conn.responseCode in 200..299) {
-                val arr = JSONObject(conn.inputStream.bufferedReader().use { it.readText() }).optJSONArray("data")
-                val freeIds = mutableListOf<String>()
-                if (arr != null) {
-                    for (i in 0 until arr.length()) {
-                        val item = arr.optJSONObject(i) ?: continue
-                        val id = item.optString("id", "").trim()
-                        val promptPrice = item.optJSONObject("pricing")?.optString("prompt", "")?.trim()
-                        val zero = promptPrice == "0" || promptPrice == "0.0" || promptPrice == "0.00"
-                        if (id.isNotEmpty() && (id.contains(":free", true) || id.endsWith("/free", true) || zero)) {
-                            freeIds.add(id)
+            val urls = listOf(
+                "https://ai-gateway.kilo.ai/api/v1/models",
+                "https://api.kilo.ai/api/gateway/models"
+            )
+            for (url in urls) {
+                val req = Request.Builder()
+                    .url(url)
+                    .get()
+                    .header("Authorization", "Bearer anonymous")
+                    .header("HTTP-Referer", "https://apkkiln.app")
+                    .header("X-Title", "ApkKiln Studio")
+                    .header("Accept", "application/json")
+                    .build()
+                val ok = runCatching {
+                    AiHttpClient.catalogClient.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) return@use false
+                        val arr = JSONObject(resp.body?.string().orEmpty()).optJSONArray("data") ?: return@use false
+                        val freeIds = mutableListOf<String>()
+                        for (i in 0 until arr.length()) {
+                            val item = arr.optJSONObject(i) ?: continue
+                            val id = item.optString("id", "").trim()
+                            val isFreeFlag = item.optBoolean("isFree", false)
+                            val promptPrice = item.optJSONObject("pricing")?.optString("prompt", "")?.trim()
+                            val zero = promptPrice == "0" || promptPrice == "0.0" || promptPrice == "0.00"
+                            if (id.isNotEmpty() && (isFreeFlag || id.contains(":free", true) || id.endsWith("/free", true) || zero)) {
+                                freeIds.add(id)
+                            }
                         }
+                        if (freeIds.isNotEmpty()) {
+                            val pinned = listOf("kilo-auto/free") + freeIds.filterNot { it.equals("kilo-auto/free", true) }
+                            cachedKiloModels = pinned.distinct()
+                            true
+                        } else false
                     }
-                }
-                if (freeIds.isNotEmpty()) cachedKiloModels = freeIds.distinct()
+                }.getOrDefault(false)
+                if (ok) break
             }
-        } catch (_: Exception) {
         } finally {
             cachedKiloAt = System.currentTimeMillis()
         }
@@ -548,24 +605,25 @@ object FreeAiReliabilityRouter {
 
     private fun fetchOvhModelsNow() {
         try {
-            val conn = (URL("https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/models").openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 4_000
-                readTimeout = 5_000
-                setRequestProperty("Accept", "application/json")
-            }
-            if (conn.responseCode in 200..299) {
-                val arr = JSONObject(conn.inputStream.bufferedReader().use { it.readText() }).optJSONArray("data")
-                val ids = mutableListOf<String>()
-                if (arr != null) {
-                    for (i in 0 until arr.length()) {
-                        val id = arr.optJSONObject(i)?.optString("id", "")?.trim().orEmpty()
-                        val lower = id.lowercase(Locale.US)
-                        val nonChat = lower.contains("whisper") || lower.contains("embed") || lower.contains("bge") || lower.contains("audio")
-                        if (id.isNotEmpty() && !nonChat) ids.add(id)
+            val req = Request.Builder()
+                .url("https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/models")
+                .get()
+                .header("Accept", "application/json")
+                .build()
+            AiHttpClient.catalogClient.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) {
+                    val arr = JSONObject(resp.body?.string().orEmpty()).optJSONArray("data")
+                    val ids = mutableListOf<String>()
+                    if (arr != null) {
+                        for (i in 0 until arr.length()) {
+                            val id = arr.optJSONObject(i)?.optString("id", "")?.trim().orEmpty()
+                            val lower = id.lowercase(Locale.US)
+                            val nonChat = lower.contains("whisper") || lower.contains("embed") || lower.contains("bge") || lower.contains("audio")
+                            if (id.isNotEmpty() && !nonChat) ids.add(id)
+                        }
                     }
+                    if (ids.isNotEmpty()) cachedOvhModels = ids.distinct()
                 }
-                if (ids.isNotEmpty()) cachedOvhModels = ids.distinct()
             }
         } catch (_: Exception) {
         } finally {
@@ -582,23 +640,21 @@ object FreeAiReliabilityRouter {
 
     private fun fetchPollinationsModelsNow() {
         try {
-            val conn = (URL("https://text.pollinations.ai/models").openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 4_000
-                readTimeout = 5_000
-            }
-            if (conn.responseCode in 200..299) {
-                val raw = conn.inputStream.bufferedReader().use { it.readText() }.trim()
-                val arr = if (raw.startsWith("[")) JSONArray(raw) else JSONObject(raw).optJSONArray("data")
-                val names = mutableListOf<String>()
-                if (arr != null) {
-                    for (i in 0 until arr.length()) {
-                        val obj = arr.optJSONObject(i) ?: continue
-                        val name = obj.optString("name", obj.optString("id", "")).trim()
-                        if (name.isNotEmpty()) names.add(name)
+            val req = Request.Builder().url("https://text.pollinations.ai/models").get().build()
+            AiHttpClient.catalogClient.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) {
+                    val raw = resp.body?.string().orEmpty().trim()
+                    val arr = if (raw.startsWith("[")) JSONArray(raw) else JSONObject(raw).optJSONArray("data")
+                    val names = mutableListOf<String>()
+                    if (arr != null) {
+                        for (i in 0 until arr.length()) {
+                            val obj = arr.optJSONObject(i) ?: continue
+                            val name = obj.optString("name", obj.optString("id", "")).trim()
+                            if (name.isNotEmpty()) names.add(name)
+                        }
                     }
+                    if (names.isNotEmpty()) cachedPollinationsModels = names.distinct()
                 }
-                if (names.isNotEmpty()) cachedPollinationsModels = names.distinct()
             }
         } catch (_: Exception) {
         } finally {
@@ -615,22 +671,23 @@ object FreeAiReliabilityRouter {
 
     private fun fetchHordeModelsNow() {
         try {
-            val conn = (URL("https://aihorde.net/api/v2/status/models?type=text").openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 4_000
-                readTimeout = 5_000
-                setRequestProperty("Client-Agent", "ApkKilnStudio:1.0:android")
-            }
-            if (conn.responseCode in 200..299) {
-                val arr = JSONArray(conn.inputStream.bufferedReader().use { it.readText() })
-                val list = mutableListOf<Pair<String, Int>>()
-                for (i in 0 until arr.length()) {
-                    val obj = arr.optJSONObject(i) ?: continue
-                    val name = obj.optString("name", "").trim()
-                    val count = obj.optInt("count", 0)
-                    if (name.isNotEmpty() && count > 0) list.add(name to count)
+            val req = Request.Builder()
+                .url("https://aihorde.net/api/v2/status/models?type=text")
+                .get()
+                .header("Client-Agent", "ApkKilnStudio:1.0:android")
+                .build()
+            AiHttpClient.catalogClient.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) {
+                    val arr = JSONArray(resp.body?.string().orEmpty())
+                    val list = mutableListOf<Pair<String, Int>>()
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        val name = obj.optString("name", "").trim()
+                        val count = obj.optInt("count", 0)
+                        if (name.isNotEmpty() && count > 0) list.add(name to count)
+                    }
+                    if (list.isNotEmpty()) cachedHordeModels = list.sortedByDescending { it.second }.map { it.first }
                 }
-                if (list.isNotEmpty()) cachedHordeModels = list.sortedByDescending { it.second }.map { it.first }
             }
         } catch (_: Exception) {
         } finally {
@@ -638,17 +695,17 @@ object FreeAiReliabilityRouter {
         }
     }
 
-    // ── Bayesian + EWMA Reliability Scoring ───────────────────────────────────
+    // ── Bayesian + EWMA Adaptive Reliability Scoring ──────────────────────────
 
     private fun providerColdStartPriority(provider: String): Int = when (provider.lowercase(Locale.US)) {
         "kilo" -> 5
-        "freellm" -> 4
-        "ovh" -> 3
-        "pollinations" -> 2
+        "ovh" -> 4
+        "pollinations" -> 3
+        "aihorde" -> 2
         else -> 1
     }
 
-    private fun computeAdaptiveReliabilityScore(
+    fun computeAdaptiveReliabilityScore(
         spec: FreeModelSpec,
         successCount: Int,
         failureCount: Int,

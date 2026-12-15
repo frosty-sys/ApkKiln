@@ -1,5 +1,14 @@
-blank_issues_enabled: true
+blank_issues_enabled: false
 contact_links:
-  - name: 🔒 Report a Security Vulnerability
-    url: https://github.com/frosty-sys/rnatv/security/advisories/new
-    about: Please report security issues privately here instead of opening a public issue.
+  - name: Documentation & Quickstart
+    url: https://github.com/frosty-sys/apkkiln/blob/main/README.md
+    about: Read setup guides for Zero-Key AI, LAN Ollama, BYOK keys, and GitHub Actions APK builds.
+  - name: Contributing Guidelines
+    url: https://github.com/frosty-sys/apkkiln/blob/main/CONTRIBUTING.md
+    about: Learn how to build, test, and contribute code to ApkKiln Studio.
+  - name: Security Vulnerability Report
+    url: https://github.com/frosty-sys/apkkiln/blob/main/SECURITY.md
+    about: Report security issues privately instead of opening a public issue.
+  - name: Community Discussions
+    url: https://github.com/frosty-sys/apkkiln/discussions
+    about: Ask questions, share generated Android apps, and discuss ideas.

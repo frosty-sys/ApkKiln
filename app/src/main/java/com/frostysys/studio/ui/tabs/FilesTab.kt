@@ -1,10 +1,13 @@
 package com.frostysys.studio.ui.tabs
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,8 +25,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Difference
 import androidx.compose.material.icons.rounded.Edit
@@ -41,12 +44,16 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -54,6 +61,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -86,11 +94,13 @@ fun FilesTab(
     var showNewFileDialog by remember { mutableStateOf(false) }
     var showDiffDialog by remember { mutableStateOf(false) }
 
-    // If user jumped here from a chat action pill, open editor immediately
-    LaunchedEffect(state.selectedFilePath) {
-        if (state.selectedFilePath != null && state.files.any { it.path == state.selectedFilePath && it.isModified }) {
-            draftContent = state.selectedFileContent
-        }
+    BackHandler(enabled = viewingEditor) {
+        isEditingCode = false
+        viewingEditor = false
+    }
+
+    LaunchedEffect(state.selectedFilePath, state.selectedFileContent) {
+        draftContent = state.selectedFileContent
     }
 
     if (viewingEditor && state.selectedFilePath != null) {
@@ -113,7 +123,6 @@ fun FilesTab(
         )
     } else {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Header bar
             Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 1.dp) {
                 Column(
                     modifier = Modifier
@@ -124,24 +133,22 @@ fun FilesTab(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Virtual Project Explorer",
-                                style = MaterialTheme.typography.headlineSmall
-                            )
-                            Text(
-                                text = "${state.activeProject?.name ?: "Project"} · ${state.files.size} files · ${state.commits.size} snapshots",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        IconButton(onClick = { showCommitsSheet = true }) {
+                        Text(
+                            text = "Files",
+                            style = MaterialTheme.typography.headlineSmall,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = { showCommitsSheet = true },
+                            modifier = Modifier.testTag("open_commits_drawer_button")
+                        ) {
                             Icon(Icons.Rounded.History, contentDescription = "Commits history")
                         }
                         FilledTonalButton(
                             onClick = { showNewFileDialog = true },
                             shape = RoundedCornerShape(14.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.testTag("new_file_button")
                         ) {
                             Icon(Icons.Rounded.Add, null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
@@ -153,11 +160,11 @@ fun FilesTab(
                     OutlinedTextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().testTag("files_search_input"),
                         singleLine = true,
                         shape = RoundedCornerShape(18.dp),
                         leadingIcon = { Icon(Icons.Rounded.Search, null) },
-                        placeholder = { Text("Filter Kotlin, XML, Gradle, or workflow files...") }
+                        placeholder = { Text("Search files...") }
                     )
                 }
             }
@@ -175,10 +182,9 @@ fun FilesTab(
                 items(filtered, key = { it.path }) { entry ->
                     FileTreeRowCard(
                         entry = entry,
-                        isSelected = entry.path == state.selectedFilePath,
+                        isOpen = entry.path == state.selectedFilePath,
                         onOpen = {
                             viewModel.openFileInEditor(entry.path)
-                            draftContent = state.selectedFileContent
                             viewingEditor = true
                             isEditingCode = false
                         },
@@ -191,6 +197,7 @@ fun FilesTab(
 
     if (showCommitsSheet) {
         val formatter = remember { SimpleDateFormat("MMM d, HH:mm:ss", Locale.US) }
+        var sheetTab by remember { mutableIntStateOf(0) }
         ModalBottomSheet(
             onDismissRequest = { showCommitsSheet = false },
             shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
@@ -201,65 +208,112 @@ fun FilesTab(
                     .navigationBarsPadding()
                     .padding(horizontal = 20.dp, vertical = 8.dp)
             ) {
-                Text("/commits Snapshot History", style = MaterialTheme.typography.headlineSmall)
-                Text(
-                    text = "Restore any snapshot or let the agent recall commits via <history_read>",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Text("/commits", style = MaterialTheme.typography.headlineSmall)
+                Spacer(Modifier.height(10.dp))
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    SegmentedButton(
+                        selected = sheetTab == 0,
+                        onClick = { sheetTab = 0 },
+                        shape = SegmentedButtonDefaults.itemShape(0, 2)
+                    ) { Text("Snapshots (${state.commits.size})") }
+                    SegmentedButton(
+                        selected = sheetTab == 1,
+                        onClick = { sheetTab = 1 },
+                        shape = SegmentedButtonDefaults.itemShape(1, 2)
+                    ) { Text("History (${state.historyCommits.size})") }
+                }
                 Spacer(Modifier.height(12.dp))
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(state.commits.reversed(), key = { it.commitId }) { snap ->
-                        ElevatedCard(shape = RoundedCornerShape(20.dp)) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Surface(
-                                            shape = RoundedCornerShape(8.dp),
-                                            color = MaterialTheme.colorScheme.primaryContainer
-                                        ) {
+
+                if (sheetTab == 0) {
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(state.commits.reversed(), key = { it.commitId }) { snap ->
+                            ElevatedCard(shape = RoundedCornerShape(20.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            StatusBadgeChip(snap.commitId, MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
+                                            Spacer(Modifier.width(8.dp))
                                             Text(
-                                                text = snap.commitId,
+                                                text = formatter.format(Date(snap.timestampMs)),
                                                 style = MaterialTheme.typography.labelSmall,
-                                                fontFamily = MonoFontFamily,
-                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
-                                        Spacer(Modifier.width(8.dp))
+                                        Spacer(Modifier.height(4.dp))
                                         Text(
-                                            text = formatter.format(Date(snap.timestampMs)),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            text = snap.message,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
-                                    Spacer(Modifier.height(4.dp))
-                                    Text(
-                                        text = snap.message,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = "${snap.changedFiles.size} file(s) touched",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                                    FilledTonalButton(
+                                        onClick = {
+                                            viewModel.restoreCommit(snap.commitId)
+                                            showCommitsSheet = false
+                                        },
+                                        shape = RoundedCornerShape(14.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.Restore, null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Restore")
+                                    }
                                 }
-                                FilledTonalButton(
-                                    onClick = {
-                                        viewModel.restoreCommit(snap.commitId)
-                                        showCommitsSheet = false
-                                    },
-                                    shape = RoundedCornerShape(14.dp)
+                            }
+                        }
+                    }
+                } else {
+                    if (state.historyCommits.isEmpty()) {
+                        Text(
+                            text = "No compacted history commits yet.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 16.dp)
+                        )
+                    } else {
+                        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(state.historyCommits.reversed(), key = { it.commitId }) { hist ->
+                                var expanded by remember(hist.commitId) { mutableStateOf(false) }
+                                ElevatedCard(
+                                    onClick = { expanded = !expanded },
+                                    shape = RoundedCornerShape(20.dp),
+                                    modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Icon(Icons.Rounded.Restore, null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Restore")
+                                    Column(modifier = Modifier.padding(14.dp)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            StatusBadgeChip(hist.commitId, MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer)
+                                            Spacer(Modifier.width(8.dp))
+                                            Text(
+                                                text = "${hist.verbatimMessages.size} messages",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Spacer(Modifier.height(6.dp))
+                                        Text(
+                                            text = hist.summaryBullets,
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                        if (expanded) {
+                                            Spacer(Modifier.height(8.dp))
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .background(MaterialTheme.colorScheme.surfaceContainerLowest, RoundedCornerShape(12.dp))
+                                                    .padding(10.dp)
+                                            ) {
+                                                Text(
+                                                    text = hist.verbatimMessages.joinToString("\n\n") { (r, c) -> "${r.uppercase()}: $c" },
+                                                    fontFamily = MonoFontFamily,
+                                                    fontSize = 11.sp,
+                                                    lineHeight = 15.sp
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -276,12 +330,12 @@ fun FilesTab(
         AlertDialog(
             onDismissRequest = { showNewFileDialog = false },
             shape = RoundedCornerShape(28.dp),
-            title = { Text("Create Virtual File") },
+            title = { Text("New File") },
             text = {
                 OutlinedTextField(
                     value = relPath,
                     onValueChange = { relPath = it },
-                    label = { Text("Relative Project Path") },
+                    label = { Text("Relative Path") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -306,7 +360,7 @@ fun FilesTab(
         AlertDialog(
             onDismissRequest = { showDiffDialog = false },
             shape = RoundedCornerShape(24.dp),
-            title = { Text("Surgical Patch Diff Preview") },
+            title = { Text("Diff Preview") },
             text = {
                 Box(
                     modifier = Modifier
@@ -341,10 +395,11 @@ fun FilesTab(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun FileTreeRowCard(
     entry: VfsFileEntry,
-    isSelected: Boolean,
+    isOpen: Boolean,
     onOpen: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -362,7 +417,7 @@ private fun FileTreeRowCard(
     Surface(
         onClick = onOpen,
         shape = RoundedCornerShape(20.dp),
-        color = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+        color = if (isOpen) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
         else MaterialTheme.colorScheme.surfaceContainerLow
     ) {
         Row(
@@ -385,35 +440,31 @@ private fun FileTreeRowCard(
             }
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = fileName,
-                        style = MaterialTheme.typography.titleSmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (entry.isModified) {
-                        Spacer(Modifier.width(6.dp))
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = MaterialTheme.colorScheme.tertiaryContainer
-                        ) {
-                            Text(
-                                text = "MODIFIED",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onTertiaryContainer,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
-                }
                 Text(
-                    text = if (parentDir.isNotBlank()) "$parentDir · ${entry.lineCount} lines" else "${entry.lineCount} lines",
+                    text = fileName,
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = if (parentDir.isNotBlank()) "$parentDir · ${entry.lineCount}L" else "${entry.lineCount}L",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                if (isOpen || entry.isModified || entry.isEmpty || entry.isLarge) {
+                    Spacer(Modifier.height(4.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        if (isOpen) StatusBadgeChip("OPEN", MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
+                        if (entry.isModified) StatusBadgeChip("MODIFIED", MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer)
+                        if (entry.isEmpty) StatusBadgeChip("EMPTY", MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (entry.isLarge) StatusBadgeChip("LARGE >500L", MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer)
+                    }
+                }
             }
             if (!entry.path.endsWith("MainActivity.kt") && !entry.path.endsWith("AndroidManifest.xml")) {
                 IconButton(onClick = onDelete) {
@@ -426,6 +477,19 @@ private fun FileTreeRowCard(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun StatusBadgeChip(text: String, bg: Color, fg: Color) {
+    Surface(shape = RoundedCornerShape(7.dp), color = bg) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            fontFamily = MonoFontFamily,
+            color = fg,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+        )
     }
 }
 
@@ -452,7 +516,7 @@ private fun CodeEditorView(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = onBack) {
-                    Icon(Icons.Rounded.ArrowBack, contentDescription = "Back to file tree")
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -462,11 +526,9 @@ private fun CodeEditorView(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "$path (${lines.size} lines)",
+                        text = "${lines.size} lines",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 if (!diffPreview.isNullOrBlank()) {
@@ -544,7 +606,7 @@ private fun CodeEditorView(
                             modifier = Modifier.width(38.dp)
                         )
                         Text(
-                            text = highlightCodeLine(lineText, MaterialTheme.colorScheme.onSurface),
+                            text = highlightCodeLine(lineText),
                             fontFamily = MonoFontFamily,
                             fontSize = 12.sp,
                             lineHeight = 18.sp,
@@ -564,7 +626,7 @@ private val KOTLIN_KEYWORDS = setOf(
     "override", "suspend", "data", "sealed", "enum", "companion", "true", "false", "null"
 )
 
-private fun highlightCodeLine(line: String, defaultColor: Color): AnnotatedString {
+private fun highlightCodeLine(line: String): AnnotatedString {
     val trimmed = line.trimStart()
     if (trimmed.startsWith("//") || trimmed.startsWith("/*") || trimmed.startsWith("*")) {
         return buildAnnotatedString {
@@ -575,21 +637,17 @@ private fun highlightCodeLine(line: String, defaultColor: Color): AnnotatedStrin
     }
     return buildAnnotatedString {
         append(line)
-        // Highlight annotations (@Composable, @OptIn, etc.)
         Regex("@[A-Za-z0-9_]+").findAll(line).forEach { m ->
             addStyle(SpanStyle(color = Color(0xFFFBBF24)), m.range.first, m.range.last + 1)
         }
-        // Highlight string literals
         Regex("\"([^\"\\\\]|\\\\.)*\"").findAll(line).forEach { m ->
             addStyle(SpanStyle(color = Color(0xFF4ADE80)), m.range.first, m.range.last + 1)
         }
-        // Highlight keywords
         Regex("\\b[a-z]+\\b").findAll(line).forEach { m ->
             if (m.value in KOTLIN_KEYWORDS) {
                 addStyle(SpanStyle(color = Color(0xFF93C5FD), fontWeight = FontWeight.SemiBold), m.range.first, m.range.last + 1)
             }
         }
-        // Highlight XML tags
         Regex("</?[A-Za-z0-9_.:-]+").findAll(line).forEach { m ->
             addStyle(SpanStyle(color = Color(0xFF67E8F9)), m.range.first, m.range.last + 1)
         }

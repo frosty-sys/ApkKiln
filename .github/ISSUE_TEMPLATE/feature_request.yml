@@ -1,41 +1,40 @@
-name: 💡 Feature Request
-description: Suggest a new launcher feature, AI capability, remote action, or UI improvement
+name: Feature Request
+description: Propose a new capability for ApkKiln Studio.
 title: "[Feature]: "
 labels: ["enhancement"]
 body:
   - type: dropdown
-    id: category
+    id: area
     attributes:
-      label: Feature Category
+      label: Component Area
       options:
-        - Home Screen & Launcher Layout
-        - RNA. AI & Autonomous Agent
-        - Remote Button Remapper & Triggers
-        - TV Web Browser & .rna Web Bundles
-        - File Explorer & 4K / Live Wallpapers
-        - Phone Controller & Gamepad Bridge
-        - Other
+        - UI / Material 3 Expressive
+        - Multi-Provider AI Router
+        - XML Agent & Surgical Patcher
+        - Virtual File System & Commits
+        - Cloud GitHub Actions Builder
+        - On-Device Local APK Builder
     validations:
       required: true
 
   - type: textarea
     id: problem
     attributes:
-      label: What problem or TV workflow does this solve?
-      description: Describe what is currently frustrating or missing on your TV.
+      label: Problem Statement
+      description: What workflow friction or missing capability are you experiencing?
     validations:
       required: true
 
   - type: textarea
-    id: solution
+    id: proposal
     attributes:
-      label: Proposed Solution & D-Pad Navigation
-      description: How should this work using a standard 5-way TV D-Pad remote?
+      label: Proposed Solution
+      description: Describe the desired behavior, UX flow, or technical design.
     validations:
       required: true
 
   - type: textarea
-    id: alternatives
+    id: m3_considerations
     attributes:
-      label: Additional Context or Mockups (Optional)
-      description: Add any screenshots, sketches, or performance notes for low-RAM TV boxes.
+      label: Material 3 Expressive & Accessibility Notes
+      description: Any mobile/tablet layout, navigation, or touch-target considerations (optional).
