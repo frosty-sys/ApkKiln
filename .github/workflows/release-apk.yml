@@ -45,14 +45,16 @@ jobs:
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           VERSION_NAME: ${{ steps.version.outputs.version_name }}
         run: |
           set -euo pipefail
           mkdir -p release-artifacts
           BUILD_TOOLS=$(find "$ANDROID_HOME/build-tools" -maxdepth 1 -mindepth 1 | sort -V | tail -n 1)
+          RESOLVED_KEY_PASSWORD="${KEYSTORE_PASSWORD:-${KEY_PASSWORD:-$STORE_PASSWORD}}"
 
-          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$RESOLVED_KEY_PASSWORD" ]; then
             echo "$KEYSTORE_BASE64" | base64 --decode > my-upload-key.jks
             SIGNING_MODE="release"
           else
@@ -69,7 +71,7 @@ jobs:
                 --ks my-upload-key.jks \
                 --ks-key-alias upload \
                 --ks-pass "pass:$STORE_PASSWORD" \
-                --key-pass "pass:$KEY_PASSWORD" \
+                --key-pass "pass:$RESOLVED_KEY_PASSWORD" \
                 --out "$OUT_APK" \
                 "aligned-${FLAVOR}.apk"
               "$BUILD_TOOLS/apksigner" verify --print-certs "$OUT_APK"

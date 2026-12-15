@@ -16,7 +16,7 @@ ApkKiln Studio is structured as a local-first MVVM Android application written i
   - `VirtualFileSystem.kt`: Root-confined workspace storage with canonical path normalization, 500-line read windows, annotated file tree summaries (`[OPEN]`, `[EMPTY]`, `[LARGE >500L]`, `[MODIFIED]`), project snapshots, and verbatim archived chat commits.
   - `SurgicalPatchEngine.kt`: 2-tier exact + whitespace-flexible search/replace patcher with indentation alignment, diff stats (`+N / -M`), and deterministic revert metadata.
   - `ProjectTemplates.kt`: Pre-seeded native Kotlin + Jetpack Compose + Material 3 starter project and GitHub Actions cloud workflows (`build.yml`, `generate-keystore.yml`).
-- `com.frostysys.studio.build`
+- `com.frostysys.studio.builder`
   - `GitHubActionsBuilder.kt`: Atomic Git Trees commits, LibSodium sealed-box secret upload for 1-tap persistent signing, workflow dispatch, live step polling, error log extraction, and Zip-Slip-safe artifact extraction.
   - `SodiumSealedBox.kt`: Pure-Kotlin LibSodium `crypto_box_seal` (X25519 + Blake2b-192 + HSalsa20 + XSalsa20-Poly1305).
   - `LocalApkBuilder.kt`: On-device toolchain pipeline (`aapt2`, `kotlinc`/`ecj`, `d8`, `zipalign`, `apksigner`) with persistent PKCS12 release keystore and self-signed X.509 v3 certificate generator.

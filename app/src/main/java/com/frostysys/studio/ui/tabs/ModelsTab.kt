@@ -60,7 +60,7 @@ import androidx.compose.ui.unit.dp
 import com.frostysys.studio.ai.ModelSmartnessTier
 import com.frostysys.studio.ai.ProviderConfig
 import com.frostysys.studio.ai.ProviderKind
-import com.frostysys.studio.build.GitHubActionsBuilder
+import com.frostysys.studio.builder.GitHubActionsBuilder
 import com.frostysys.studio.ui.StudioUiState
 import com.frostysys.studio.ui.StudioViewModel
 import com.frostysys.studio.ui.theme.MonoFontFamily

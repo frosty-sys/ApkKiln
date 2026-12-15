@@ -55,9 +55,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.frostysys.studio.build.BuildMode
-import com.frostysys.studio.build.BuildStatus
-import com.frostysys.studio.build.BuildStepProgress
+import com.frostysys.studio.builder.BuildMode
+import com.frostysys.studio.builder.BuildStatus
+import com.frostysys.studio.builder.BuildStepProgress
 import com.frostysys.studio.ui.StudioTabDestination
 import com.frostysys.studio.ui.StudioUiState
 import com.frostysys.studio.ui.StudioViewModel

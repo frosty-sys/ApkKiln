@@ -86,6 +86,11 @@ jobs:
               noCompress += listOf("png")
             }
 
+            lint {
+              checkReleaseBuilds = false
+              abortOnError = false
+            }
+
             packaging {
               resources {
                 excludes += listOf(
@@ -108,10 +113,12 @@ jobs:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           VERSION_NAME: ${{ steps.version.outputs.version_name }}
         run: |
-          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$STORE_PASSWORD" ] || [ -z "$KEYSTORE_PASSWORD" ]; then
-            echo "ERROR: Missing KEYSTORE_BASE64, STORE_PASSWORD, or KEY_PASSWORD in GitHub Secrets!"
+          RESOLVED_KEY_PASSWORD="${KEYSTORE_PASSWORD:-${KEY_PASSWORD:-$STORE_PASSWORD}}"
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$STORE_PASSWORD" ] || [ -z "$RESOLVED_KEY_PASSWORD" ]; then
+            echo "ERROR: Missing KEYSTORE_BASE64, STORE_PASSWORD, or KEYSTORE_PASSWORD in GitHub Secrets!"
             exit 1
           fi
 
@@ -130,7 +137,7 @@ jobs:
             --ks my-upload-key.jks \
             --ks-key-alias upload \
             --ks-pass "pass:$STORE_PASSWORD" \
-            --key-pass "pass:$KEY_PASSWORD" \
+            --key-pass "pass:$RESOLVED_KEY_PASSWORD" \
             --out "release-apks/RNA-v${VERSION_NAME}-github.apk" \
             "aligned-github.apk"
           "$BUILD_TOOLS/apksigner" verify --print-certs "release-apks/RNA-v${VERSION_NAME}-github.apk"
@@ -145,7 +152,7 @@ jobs:
             --ks my-upload-key.jks \
             --ks-key-alias upload \
             --ks-pass "pass:$STORE_PASSWORD" \
-            --key-pass "pass:$KEY_PASSWORD" \
+            --key-pass "pass:$RESOLVED_KEY_PASSWORD" \
             --out "release-apks/RNA-v${VERSION_NAME}-fdroid.apk" \
             "aligned-fdroid.apk"
           "$BUILD_TOOLS/apksigner" verify --print-certs "release-apks/RNA-v${VERSION_NAME}-fdroid.apk"

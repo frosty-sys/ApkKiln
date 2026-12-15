@@ -88,7 +88,7 @@ import com.frostysys.studio.agent.AgentActionPill
 import com.frostysys.studio.agent.FailedTurnContext
 import com.frostysys.studio.agent.StudioChatItem
 import com.frostysys.studio.agent.ToolActionType
-import com.frostysys.studio.build.BuildMode
+import com.frostysys.studio.builder.BuildMode
 import com.frostysys.studio.ui.StudioTabDestination
 import com.frostysys.studio.ui.StudioUiState
 import com.frostysys.studio.ui.StudioViewModel

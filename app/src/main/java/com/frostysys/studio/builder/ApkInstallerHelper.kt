@@ -1,4 +1,4 @@
-package com.frostysys.studio.build
+package com.frostysys.studio.builder
 
 import android.content.Context
 import android.content.Intent
@@ -10,23 +10,23 @@ import com.frostysys.studio.BuildConfig
 import java.io.File
 
 /**
- * Launches Android's system PackageInstaller via FileProvider for compiled APKs.
+ * Installs or shares a compiled APK via Android FileProvider and PackageInstaller.
  */
 object ApkInstallerHelper {
+    private const val APK_MIME_TYPE = "application/vnd.android.package-archive"
 
     fun launchInstallApk(context: Context, apkFile: File): Result<Unit> = runCatching {
-        if (!apkFile.exists() || apkFile.length() == 0L) {
-            throw IllegalStateException("APK file not found: ${apkFile.name}")
-        }
+        require(apkFile.exists() && apkFile.isFile) { "APK file not found." }
+
+        val authority = "${context.packageName}.fileprovider"
+        val apkUri: Uri = FileProvider.getUriForFile(context, authority, apkFile)
 
         if (BuildConfig.IS_FDROID) {
-            // F-Droid builds strip REQUEST_INSTALL_PACKAGES; share/open APK with system handler
-            val apkUri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", apkFile)
             val shareIntent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(apkUri, "application/vnd.android.package-archive")
+                setDataAndType(apkUri, APK_MIME_TYPE)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            context.startActivity(shareIntent)
+            context.startActivity(Intent.createChooser(shareIntent, "Open APK").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             return@runCatching
         }
 
@@ -34,20 +34,13 @@ object ApkInstallerHelper {
             val settingsIntent = Intent(
                 Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                 Uri.parse("package:${context.packageName}")
-            ).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             context.startActivity(settingsIntent)
-            throw IllegalStateException("Enable 'Install unknown apps' for ApkKiln Studio, then tap Install again.")
+            error("Enable Install Unknown Apps for ApkKiln Studio, then tap Install APK again.")
         }
 
-        val apkUri = FileProvider.getUriForFile(
-            context,
-            "${context.packageName}.fileprovider",
-            apkFile
-        )
         val installIntent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(apkUri, "application/vnd.android.package-archive")
+            setDataAndType(apkUri, APK_MIME_TYPE)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         context.startActivity(installIntent)

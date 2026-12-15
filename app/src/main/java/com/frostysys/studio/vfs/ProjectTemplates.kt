@@ -356,7 +356,7 @@ object ProjectTemplates {
         }
     """.trimIndent() + "\n"
 
-    private fun githubBuildWorkflow(appName: String): String = """
+    fun githubBuildWorkflow(appName: String): String = """
         name: Build Signed Android APK
 
         on:
@@ -434,7 +434,7 @@ object ProjectTemplates {
                   path: app-release-signed.apk
     """.trimIndent() + "\n"
 
-    private fun githubKeystoreWorkflow(): String = """
+    fun githubKeystoreWorkflow(): String = """
         name: Generate Persistent Signing Keystore
 
         on:
