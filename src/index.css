@@ -1,0 +1,73 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --color-studio-bg: #0E111A;
+  --color-studio-surface: #121622;
+  --color-studio-surface-low: #151A28;
+  --color-studio-surface-container: #1B2132;
+  --color-studio-surface-high: #232A3E;
+  --color-studio-surface-highest: #2C344C;
+  --color-studio-lowest: #0A0D14;
+
+  --color-studio-primary: #B3C5FF;
+  --color-studio-on-primary: #0E2672;
+  --color-studio-primary-container: #283F8C;
+  --color-studio-on-primary-container: #DBE2FF;
+
+  --color-studio-secondary: #6FE0C2;
+  --color-studio-on-secondary: #00382C;
+  --color-studio-secondary-container: #005140;
+  --color-studio-on-secondary-container: #8DFCDD;
+
+  --color-studio-tertiary: #FFB59D;
+  --color-studio-tertiary-container: #802908;
+
+  --color-studio-outline: #47506B;
+  --color-studio-outline-variant: #2B3248;
+  --color-studio-text: #E3E6F2;
+  --color-studio-text-muted: #A9B2CC;
+}
+
+@layer base {
+  html,
+  body {
+    font-family: var(--font-sans);
+    background-color: #0E111A;
+    color: #E3E6F2;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+  }
+
+  code, pre, .font-mono {
+    font-family: var(--font-mono);
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle sleek scrollbar for code & logs */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #2B3248;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #47506B;
+}
