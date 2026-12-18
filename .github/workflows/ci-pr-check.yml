@@ -51,3 +51,6 @@ jobs:
 
       - name: Assemble GitHub Debug APK
         run: ./gradlew assembleGithubDebug --stacktrace
+
+      - name: Verify KMP WasmJS Compilation
+        run: ./gradlew :composeApp:compileKotlinWasmJs --stacktrace

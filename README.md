@@ -90,7 +90,20 @@ Read [ARCHITECTURE.md](ARCHITECTURE.md) for deep technical details and [CONTRIBU
 
 # Assemble F-Droid flavor APK
 ./gradlew assembleFdroidDebug
+
+# Build Kotlin Multiplatform (WasmJS) web bundle
+./gradlew :composeApp:wasmJsBrowserDistribution
 ```
+
+## Live Web App (GitHub Pages KMP)
+
+You can host the full Kotlin Multiplatform (`composeApp`) Compose for Web version of ApkKiln Studio directly on **GitHub Pages** with no server required:
+
+1. Push to `main`.
+2. In your GitHub repo, open **Settings → Pages → Build and deployment → Source** and choose **GitHub Actions**.
+3. Wait for the **Deploy KMP Website to GitHub Pages** workflow (`.github/workflows/deploy-kmp-pages.yml`) to finish and open `https://<your-username>.github.io/<your-repo>/`.
+
+See [docs/GITHUB_PAGES_KMP.md](docs/GITHUB_PAGES_KMP.md) for full details, custom domain setup, and Ollama CORS instructions.
 
 ## License & Privacy
 
